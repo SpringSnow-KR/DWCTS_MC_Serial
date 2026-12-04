@@ -60,6 +60,13 @@ assert.strictEqual(brand('https://cru.to/?p=CT500&s=2117E5A1B2C3'), 'crucial');
 assert.strictEqual(brand('PN:CT500P3;SN:2117E5A1B2C3'), 'crucial');
 assert.strictEqual(brand('S802C0F220133D5146A'), 'crucial'); // S802C0F 로 시작해도 형식이 단독이면 크루셜
 assert.strictEqual(brand('21172ED24D6B'), 'crucial');
+// 모델명이 우선: SN/MPN 형식이어도 CT.. 제품이면 크루셜, 마이크론 형식 QR에 MT.. 제품이면 마이크론
+assert.strictEqual(brand('SN:2117E5A1B2C3MPN:CT500MX500SSD1PSID:576E'), 'crucial');
+assert.strictEqual(brand('MPN: CT1000 SN: 2117E5A1B2C3'), 'crucial');
+assert.strictEqual(brand('SN:2117E5A1B2C3MPN:XYZ123PSID:576E'), 'micron'); // 모르는 이름이면 형식 기준
+const { brandFromModel } = require('../js/serial-parser');
+assert.deepStrictEqual(['MTC40F', 'MTFDKBK1T0', 'CT500', 'CP2K16G', 'BL8G32', 'XYZ', ''].map(brandFromModel),
+  ['micron', 'micron', 'crucial', 'crucial', 'crucial', null, null]);
 assert.strictEqual(brand('hello'), undefined);
 console.log('PASS 브랜드 구분');
 

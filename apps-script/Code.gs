@@ -295,7 +295,7 @@ function saveLookup(name, updates) {
       }
       var status = LOOKUP_STATUS.indexOf(u.status) !== -1 ? u.status : '';
       var confirmed = String(u.confirmed || '').trim().slice(0, 100);
-      if (!vals[i][0] && BRAND_LABEL[u.brand]) vals[i][0] = BRAND_LABEL[u.brand];
+      if (BRAND_LABEL[u.brand]) vals[i][0] = BRAND_LABEL[u.brand]; // 제품명으로 확정한 브랜드가 우선 (예전에 잘못 저장된 값도 바로잡음)
       vals[i][1] = safeText_(confirmed);
       vals[i][2] = confirmed ? status : (status === '미조회' || status === '조회불가' ? status : '');
       if (u.sap) {

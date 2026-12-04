@@ -58,15 +58,17 @@
     A.gs().withSuccessHandler(function (res) {
       if (res.name !== sheetSelect.value) return;
       st.rows = res.rows.map(function (r) {
-        var brand = r.brand || (SP.parseSerialLine(r.raw) || {}).brand || 'crucial';
-        return {
+        var formBrand = (SP.parseSerialLine(r.raw) || {}).brand || r.brand || 'crucial';
+        var row = {
           row: r.row, no: r.no, type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS,
-          model: r.model, raw: r.raw, brand: brand, serverBrand: r.brand,
+          model: r.model, raw: r.raw, formBrand: formBrand, brand: formBrand, serverBrand: r.brand,
           orig: { confirmed: r.confirmed, status: r.status },
           cur: { confirmed: r.confirmed, status: r.status },
           sap: r.sap,                 // 화면에 있는 SAP 값 (Created on 등)
           origSap: JSON.stringify(r.sap)
         };
+        refreshBrand(row);
+        return row;
       });
       st.loaded = true;
       if (st.sap) applySap(); // 이미 SAP 파일을 올려둔 상태면 새 시트에도 바로 적용
@@ -107,6 +109,11 @@
     reader.readAsArrayBuffer(file);
   }
 
+  // 브랜드: 확정 제품명 -> 스캔한 모델명 -> QR 형식 순으로 판단 (제품명이 MT면 마이크론, CT/CP/BL이면 크루셜)
+  function refreshBrand(r) {
+    r.brand = SP.brandFromModel(r.cur.confirmed) || SP.brandFromModel(r.model) || r.formBrand;
+  }
+
   // 모든 행에 SAP 매칭 적용. SAP에서 못 찾았는데 이미 확정값이 있으면 그 값 유지 (다른 달 파일을 올려도 안 지워짐)
   function applySap() {
     st.rows.forEach(function (r) {
@@ -114,6 +121,7 @@
       if ((res.status === '미조회' || res.status === '조회불가') && r.cur.confirmed) return;
       r.cur = { confirmed: res.confirmed, status: res.status };
       if (res.info) r.sap = res.info; // SAP에서 못 찾으면 시트에 있던 값 유지
+      refreshBrand(r);
     });
   }
 
@@ -122,7 +130,7 @@
   // ------------------------------------------------------------
   function isDirty(r) {
     return r.cur.confirmed !== r.orig.confirmed || r.cur.status !== r.orig.status ||
-      JSON.stringify(r.sap) !== r.origSap || !r.serverBrand;
+      JSON.stringify(r.sap) !== r.origSap || r.brand !== r.serverBrand;
   }
 
   function visible(r) {
@@ -202,6 +210,8 @@
       // SAP 값이 없는 건(조회불가/미조회)은 고쳐도 상태 그대로 (SAP 값이 없으면 항상 조회불가/미조회)
       var noSap = r.cur.status === '조회불가' || r.cur.status === '미조회' || !r.cur.status;
       r.cur = { confirmed: v, status: noSap ? (r.cur.status || '미조회') : (v ? '수동' : '미조회') };
+      refreshBrand(r);
+      tr.children[1].innerHTML = '<span class="tag brand brand-' + r.brand + '">' + (r.brand === 'micron' ? '마이크론' : '크루셜') + '</span>';
       paintStatus();
       renderSummary(); // 입력칸은 다시 그리지 않음 (커서 유지)
     });
