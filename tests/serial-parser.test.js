@@ -68,6 +68,12 @@ const { brandFromModel } = require('../js/serial-parser');
 assert.deepStrictEqual(['MTC40F', 'MTFDKBK1T0', 'CT500', 'CP2K16G', 'BL8G32', 'XYZ', ''].map(brandFromModel),
   ['micron', 'micron', 'crucial', 'crucial', 'crucial', null, null]);
 assert.strictEqual(brand('hello'), undefined);
+// 크루셜 SSD도 'SN:.. MPN:CT.. PSID:..' / 'SN:.. PN:CT.. PSID: ..' 모양으로 찍힘 (PSID는 가짜 값)
+// -> QR 모양만 보면 마이크론으로 오판하므로 MPN/PN 제품명으로 구분
+assert.strictEqual(brand('SN:2416E8A7A004 MPN:CT500MX500SSD1 PSID:FAKEFAKEFAKE'), 'crucial');
+assert.strictEqual(brand('SN:2533522D66AA PN:CT500T500SSD8 PSID: FAKEFAKEFAKE'), 'crucial');
+assert.strictEqual(brand('SN:2404E892F550 MPN:CT240BX500SSD1'), 'crucial');
+assert.strictEqual(brand('SN:24084764ED78MPN:MTFDKBK1T0QFM-1BD1AABYYPSID:FAKEFAKEFAKE'), 'micron');
 console.log('PASS 브랜드 구분');
 
 // 중복 판정: 형식이 달라도 같은 시리얼이면 같은 키
