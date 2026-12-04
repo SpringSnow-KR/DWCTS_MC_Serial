@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<!-- 자동 생성 파일 - 직접 고치지 말고 원본을 고친 뒤 npm run build 하세요. (원본: index.html) -->
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR 시리얼 추출기</title>
+  <?!= include('Style'); ?>
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="app-title">QR 시리얼 추출기</h1>
+  </header>
+
+  <div id="toast" class="toast"></div>
+
+  <main>
+    <p class="serial-sub">QR 스캐너로 인식된 문자열에서 시리얼 값만 자동으로 구분합니다. 스캐너가 입력 후 보내는 Enter를 줄 구분 기준으로 사용합니다. 같은 시리얼을 또 찍으면 '중복'으로 표시되고 전체 복사에서 빠집니다. (Esc: 입력 중인 줄 지우기 · Ctrl+Z: 방금 지운 건 되돌리기)</p>
+
+    <!-- 구글 시트 저장 (앱스크립트 웹앱으로 열었을 때만 보임) -->
+    <div class="sheet-bar" id="sheetBar" hidden>
+      <div class="sheet-row">
+        <label for="sheetSelect">저장할 시트</label>
+        <select id="sheetSelect"></select>
+        <button type="button" id="newSheetBtn">+ 새 시트</button>
+        <button type="button" id="saveSheetBtn" class="save-btn" disabled>시트에 저장 (0건)</button>
+      </div>
+      <div class="sheet-row keep-own-focus" id="newSheetForm" hidden>
+        <label for="newSheetName">새 시트 이름</label>
+        <input type="text" id="newSheetName" maxlength="100" autocomplete="off">
+        <button type="button" id="createSheetBtn" class="save-btn">만들기</button>
+        <button type="button" id="cancelSheetBtn">취소</button>
+      </div>
+      <div class="sheet-info" id="sheetInfo"></div>
+    </div>
+
+    <div class="scan-box">
+      <label for="scanInput">여기에 QR 스캔 (커서를 계속 이 칸에 두세요)</label>
+      <input type="text" id="scanInput" placeholder="QR 스캔 대기 중..." autocomplete="off" spellcheck="false">
+      <div class="serial-toolbar">
+        <button type="button" id="copyAllBtn" class="copy-all-btn">전체 복사</button>
+        <button type="button" id="clearResultsBtn" class="clear-btn">전체 지우기</button>
+        <span class="count-label">정상 <b id="countLabel">0</b>건 · 중복 <b id="dupCountLabel" class="dup-count">0</b>건 · 실패 <b id="failCountLabel">0</b>건</span>
+        <label class="sound-switch" title="찍힐 때마다 순번을 소리로 읽어줌 (중복이면 '중복')">
+          <span class="mode-label">소리</span>
+          <span class="switch">
+            <input type="checkbox" id="soundToggle" checked>
+            <span class="slider"></span>
+          </span>
+        </label>
+        <div class="mode-switch">
+          <span class="mode-label active" id="modeLabelDefault">기본 모드</span>
+          <label class="switch">
+            <input type="checkbox" id="rmaToggle">
+            <span class="slider"></span>
+          </label>
+          <span class="mode-label" id="modeLabelRma">RMA 모드</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="serial-table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:60px;">순번</th>
+            <th style="width:80px;">유형</th>
+            <th>
+              <div class="th-with-toggle">
+                <span>시리얼 결과</span>
+                <span class="mini-toggle" title="메모리형 결과에서 S를 제거한 값을 전체 복사에 포함할지 선택">
+                  <span class="mini-toggle-label">S 제외값 포함</span>
+                  <label class="switch mini-switch">
+                    <input type="checkbox" id="includeWithoutSToggle" checked>
+                    <span class="slider"></span>
+                  </label>
+                </span>
+              </div>
+            </th>
+            <th style="width:230px;">모델명</th>
+            <th style="width:70px;">원본</th>
+            <th style="width:44px;"></th>
+          </tr>
+        </thead>
+        <tbody id="resultBody"></tbody>
+      </table>
+    </div>
+    <div id="emptyMsg" class="empty-msg">아직 스캔된 데이터가 없습니다.</div>
+  </main>
+
+  <?!= include('Parser'); ?>
+  <?!= include('App'); ?>
+</body>
+</html>

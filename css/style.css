@@ -239,3 +239,43 @@ tbody tr.dup-row.flash { animation-name: dupFlash; }
 
 /* 모델명 아래 규격 설명 (예: 64GB 2RX4 PC5-4800B...) */
 .desc { color: var(--color-text-sub); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+
+/* ---------- 구글 시트 저장 바 (앱스크립트 모드) ---------- */
+[hidden] { display: none !important; }
+.sheet-bar {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-accent2);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sheet-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sheet-row label { font-size: 13px; color: var(--color-text-sub); }
+.sheet-row select,
+.sheet-row input[type="text"] {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 9px 10px;
+  font-size: 15px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-input-bg);
+  color: var(--color-text);
+  font-family: inherit;
+}
+.sheet-row select:focus,
+.sheet-row input[type="text"]:focus { outline: none; border-color: var(--color-primary); }
+button.save-btn { background: var(--color-accent2); border-color: var(--color-accent2); color: #08130d; font-weight: 700; }
+button.save-btn:hover { background: #29a862; }
+button.save-btn:disabled { background: var(--color-btn-bg); border-color: var(--color-border); color: var(--color-text-sub); cursor: not-allowed; font-weight: 400; }
+.sheet-info { font-size: 12px; color: var(--color-text-sub); }
+.sheet-info.error { color: var(--color-danger); }
+
+.saved-badge {
+  display: block; margin-top: 2px; font-size: 10px; font-weight: 600; white-space: nowrap;
+  color: var(--color-accent2); text-align: right;
+}
