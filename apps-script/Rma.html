@@ -389,6 +389,7 @@
   //  DRAM = 메모리, SSD = 스토리지, CT = 크루셜, MT = 마이크론
   // 시트 순번 순서 그대로, 한 줄에
   //   확정제품명 \t 시리얼 \t Created on \t Sales order \t SO Item No \t Delivery
+  //  - DRAM(메모리)은 확정제품명 \t 시리얼 두 칸만 (SAP 값 없음)
   //  - 메모리 시리얼은 S 뺀 값. 값이 없는 칸은 빈칸으로 두고 탭은 그대로 유지
   //  - 상태(일치/불일치/수동/조회불가/미조회) 상관없이 그 묶음 전부 복사 (보기 필터와도 무관)
   function copyHelper(type, brand) {
@@ -400,6 +401,8 @@
       var serial = r.type === 'type1' ? (r.serialWithoutS || r.serial.replace(/^S/, '')) : r.serial;
       var s = r.sap || {};
       if (!r.cur.confirmed) blank++;
+      // DRAM(메모리) 버튼은 SAP 값 없이 제품명 + 시리얼 두 칸만
+      if (r.type === 'type1') return [r.cur.confirmed, serial].join('\t');
       return [r.cur.confirmed, serial, s.created || '', s.order || '', s.item || '', s.delivery || ''].join('\t');
     });
     writeClip(lines.join('\n'), '도우미용(' + label + ') ' + rows.length + '건 복사' + (blank ? ' (제품명 빈 ' + blank + '건 포함)' : ''), !!blank);
