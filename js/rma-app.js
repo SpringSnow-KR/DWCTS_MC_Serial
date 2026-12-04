@@ -63,7 +63,9 @@
           row: r.row, no: r.no, type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS,
           model: r.model, raw: r.raw, brand: brand, serverBrand: r.brand,
           orig: { confirmed: r.confirmed, status: r.status },
-          cur: { confirmed: r.confirmed, status: r.status }
+          cur: { confirmed: r.confirmed, status: r.status },
+          sap: r.sap,                 // 화면에 있는 SAP 값 (Created on 등)
+          origSap: JSON.stringify(r.sap)
         };
       });
       st.loaded = true;
@@ -108,20 +110,24 @@
   // 모든 행에 SAP 매칭 적용. SAP에서 못 찾았는데 이미 확정값이 있으면 그 값 유지 (다른 달 파일을 올려도 안 지워짐)
   function applySap() {
     st.rows.forEach(function (r) {
-      var res = RL.lookupRow(st.sap.map, { type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS, model: r.model, confirmed: r.cur.confirmed, status: r.cur.status });
-      if (res.status === '미조회' && r.cur.confirmed) return;
+      var res = RL.lookupRow(st.sap.map, { type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS, model: r.model, confirmed: r.cur.confirmed, status: r.cur.status }, st.sap.info);
+      if ((res.status === '미조회' || res.status === '조회불가') && r.cur.confirmed) return;
       r.cur = { confirmed: res.confirmed, status: res.status };
+      if (res.info) r.sap = res.info; // SAP에서 못 찾으면 시트에 있던 값 유지
     });
   }
 
   // ------------------------------------------------------------
   // 화면
   // ------------------------------------------------------------
-  function isDirty(r) { return r.cur.confirmed !== r.orig.confirmed || r.cur.status !== r.orig.status || !r.serverBrand; }
+  function isDirty(r) {
+    return r.cur.confirmed !== r.orig.confirmed || r.cur.status !== r.orig.status ||
+      JSON.stringify(r.sap) !== r.origSap || !r.serverBrand;
+  }
 
   function visible(r) {
     var f = filterSel.value;
-    if (f === 'check') return r.cur.status === '미조회' || r.cur.status === '불일치' || !r.cur.status;
+    if (f === 'check') return r.cur.status === '미조회' || r.cur.status === '조회불가' || r.cur.status === '불일치' || !r.cur.status;
     if (f === 'micron' || f === 'crucial') return r.brand === f;
     return true;
   }
@@ -143,9 +149,11 @@
   function renderSummary() {
     var sum = RL.summarize(st.rows.map(function (r) { return { brand: r.brand, confirmed: r.cur.confirmed }; }));
     var checks = st.rows.filter(function (r) { return r.cur.status === '불일치'; }).length;
+    var blocked = st.rows.filter(function (r) { return r.cur.status === '조회불가'; }).length;
     el('rmaTotals').innerHTML =
       '전체 <b>' + sum.total + '</b>건 · 크루셜 <b>' + sum.byBrand.crucial + '</b> · 마이크론 <b>' + sum.byBrand.micron + '</b>' +
       (sum.unresolved ? ' · <span class="warn">제품명 미확정 <b>' + sum.unresolved + '</b>건</span>' : ' · 모두 확정') +
+      (blocked ? ' · <span class="warn">조회불가 ' + blocked + '건 (SAP에 시리얼만 있음)</span>' : '') +
       (checks ? ' · <span class="warn">불일치 확인 ' + checks + '건</span>' : '');
 
     var html = sum.list.map(function (x) {
@@ -199,15 +207,8 @@
     return tr;
   }
 
-  // 수량 표 복사: 브랜드 \t 제품명 \t 수량 (엑셀에 바로 붙여넣기)
-  function copySummary() {
-    var sum = JSON.parse(el('rmaSummary').dataset.sum || 'null');
-    if (!sum) return;
-    var lines = sum.list.map(function (x) { return [x.brand === 'micron' ? '마이크론' : '크루셜', x.model, x.count].join('\t'); });
-    if (sum.unresolved) lines.push(['', '(제품명 미확정)', sum.unresolved].join('\t'));
-    lines.push(['', '합계', sum.total].join('\t'));
-    var text = lines.join('\n');
-    var done = function () { A.showToast('수량 표를 복사했습니다.'); };
+  function writeClip(text, okMsg, isWarn) {
+    var done = function () { A.showToast(okMsg, !!isWarn); };
     var fail = function () { A.showToast('복사에 실패했습니다.', true); };
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fail);
     else {
@@ -221,6 +222,32 @@
     }
   }
 
+  // 수량 표 복사: 브랜드 \t 제품명 \t 수량 (엑셀에 바로 붙여넣기)
+  function copySummary() {
+    var sum = JSON.parse(el('rmaSummary').dataset.sum || 'null');
+    if (!sum) return;
+    var lines = sum.list.map(function (x) { return [x.brand === 'micron' ? '마이크론' : '크루셜', x.model, x.count].join('\t'); });
+    if (sum.unresolved) lines.push(['', '(제품명 미확정)', sum.unresolved].join('\t'));
+    lines.push(['', '합계', sum.total].join('\t'));
+    writeClip(lines.join('\n'), '수량 표를 복사했습니다.');
+  }
+
+  // 도우미용 복사: 시트 순번 순서 그대로, 한 줄에
+  //   확정제품명 \t 시리얼 \t Created on \t Sales order \t SO Item No \t Delivery
+  //  - 메모리 시리얼은 S 뺀 값. 값이 없는 칸은 빈칸으로 두고 탭은 그대로 유지
+  //  - 상태(일치/불일치/수동/조회불가/미조회) 상관없이 전부 복사 (필터와도 무관)
+  function copyHelper() {
+    if (!st.rows.length) return;
+    var blank = 0;
+    var lines = st.rows.map(function (r) {
+      var serial = r.type === 'type1' ? (r.serialWithoutS || r.serial.replace(/^S/, '')) : r.serial;
+      var s = r.sap || {};
+      if (!r.cur.confirmed) blank++;
+      return [r.cur.confirmed, serial, s.created || '', s.order || '', s.item || '', s.delivery || ''].join('\t');
+    });
+    writeClip(lines.join('\n'), '도우미용 ' + st.rows.length + '건 복사' + (blank ? ' (제품명 빈 ' + blank + '건 포함)' : ''), !!blank);
+  }
+
   // ------------------------------------------------------------
   // 저장 (바뀐 행만)
   // ------------------------------------------------------------
@@ -231,12 +258,12 @@
     st.saving = true;
     renderSummary();
     var updates = targets.map(function (r) {
-      return { row: r.row, serial: r.serial, brand: r.brand, confirmed: r.cur.confirmed, status: r.cur.status };
+      return { row: r.row, serial: r.serial, brand: r.brand, confirmed: r.cur.confirmed, status: r.cur.status, sap: r.sap };
     });
     A.gs().withSuccessHandler(function (res) {
       st.saving = false;
       if (name === st.sheet) {
-        targets.forEach(function (r) { r.orig = { confirmed: r.cur.confirmed, status: r.cur.status }; r.serverBrand = r.brand; });
+        targets.forEach(function (r) { r.orig = { confirmed: r.cur.confirmed, status: r.cur.status }; r.origSap = JSON.stringify(r.sap); r.serverBrand = r.brand; });
         renderSummary();
       }
       A.showToast(res.saved + "건 저장했습니다." + (res.skipped ? ' (' + res.skipped + '건은 시트가 바뀌어 건너뜀 - 새로고침 하세요)' : ''), !!res.skipped);
@@ -270,6 +297,7 @@
     filterSel.addEventListener('change', render);
     saveBtn.addEventListener('click', save);
     copyBtn.addEventListener('click', copySummary);
+    el('rmaHelperBtn').addEventListener('click', copyHelper);
   }
   init();
 })();

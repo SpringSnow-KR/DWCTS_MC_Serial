@@ -325,13 +325,13 @@ button.save-btn:disabled { background: var(--color-btn-bg); border-color: var(--
   background: var(--color-input-bg); color: var(--color-text);
 }
 .model-input:focus { outline: none; border-color: var(--color-primary); }
-tr.st-미조회 { background: rgba(255,92,92,0.10) !important; }
-tr.st-미조회 .model-input { border-color: var(--color-danger); }
+tr.st-미조회, tr.st-조회불가 { background: rgba(255,92,92,0.10) !important; }
+tr.st-미조회 .model-input, tr.st-조회불가 .model-input { border-color: var(--color-danger); }
 tr.st-불일치 { background: rgba(245,196,81,0.10) !important; }
 tr.st-수동 .model-input { border-color: var(--color-primary); }
 .st-badge { font-family: -apple-system, "Segoe UI", sans-serif; font-size: 11px; white-space: nowrap; }
 .st-badge.st-일치, .st-badge.st-조회됨 { color: var(--color-accent2); }
-.st-badge.st-미조회 { color: var(--color-danger); font-weight: 700; }
+.st-badge.st-미조회, .st-badge.st-조회불가 { color: var(--color-danger); font-weight: 700; }
 .st-badge.st-불일치 { color: var(--color-warn); font-weight: 700; }
 .st-badge.st-수동 { color: var(--color-primary); }
 .scan-model-sub { color: var(--color-text-sub); font-size: 12px; }

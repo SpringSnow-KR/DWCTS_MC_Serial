@@ -33,8 +33,8 @@ console.log('PASS SAP 엑셀 해석');
 const map = R.parseSapMatrix(normal).map;
 const mem = { type: 'type1', serial: 'S802C1C2423E692E8A7', serialWithoutS: '802C1C2423E692E8A7', model: '' };
 const sto = { type: 'type2', serial: '2452E8DBF71F', model: 'CT4000X9SSD9' };
-assert.deepStrictEqual(R.lookupRow(map, mem), { confirmed: 'CT16G4DFRA32AT', status: '조회됨' });
-assert.deepStrictEqual(R.lookupRow(map, sto), { confirmed: 'CT4000X9SSD9', status: '일치' });
+assert.deepStrictEqual(R.lookupRow(map, mem), { confirmed: 'CT16G4DFRA32AT', status: '조회됨', info: null });
+assert.deepStrictEqual(R.lookupRow(map, sto), { confirmed: 'CT4000X9SSD9', status: '일치', info: null });
 assert.strictEqual(R.lookupRow(map, { ...sto, model: 'CT1' }).status, '불일치');
 assert.strictEqual(R.lookupRow(map, { type: 'type2', serial: '2452E8DBF71F', model: 'CT4000X9SSD' }).status, '불일치');
 // SAP 쪽 T / -T 접미는 같은 제품으로 봄
@@ -45,8 +45,8 @@ assert.strictEqual(R.sameModel('CT1000E100SSD8T', 'CT1000E100SSD8'), false);
 const noS = { '802C1C2423E692E8A7': 'X1' };
 assert.strictEqual(R.findModel(noS, mem), 'X1');
 // 못 찾음 / 수동 값 보존
-assert.deepStrictEqual(R.lookupRow(map, { type: 'type2', serial: 'AAAAAAAAAAAA', model: 'CT9' }), { confirmed: '', status: '미조회' });
-assert.deepStrictEqual(R.lookupRow(map, { type: 'type2', serial: 'AAAAAAAAAAAA', confirmed: 'MINE', status: '수동' }), { confirmed: 'MINE', status: '수동' });
+assert.deepStrictEqual(R.lookupRow(map, { type: 'type2', serial: 'AAAAAAAAAAAA', model: 'CT9' }), { confirmed: '', status: '미조회', info: null });
+assert.deepStrictEqual(R.lookupRow(map, { type: 'type2', serial: 'AAAAAAAAAAAA', confirmed: 'MINE', status: '수동' }), { confirmed: 'MINE', status: '수동', info: null });
 // SAP에서 찾으면 수동 값보다 SAP 우선
 assert.strictEqual(R.lookupRow(map, { ...sto, confirmed: 'MINE', status: '수동' }).confirmed, 'CT4000X9SSD9');
 console.log('PASS 매칭');
@@ -59,4 +59,32 @@ assert.deepStrictEqual(sum.byBrand, { crucial: 4, micron: 2 });
 assert.strictEqual(sum.unresolved, 2);
 assert.strictEqual(sum.total, 6);
 console.log('PASS 집계');
+
+// ---- SAP 부가정보 + 조회불가 ----
+const full = [
+  ['선택', 'Serial No', 'Mat Desc', 'Created on', 'Sales order', 'SO Item No', 'Delivery', 'Batch'],
+  ['', 'S802C0F23033DC19FD5', 'MTC40F2046S1RC48BA1R', '2024-01-03', '0609521605', '1910', '0423688496', 'B1'],
+  ['', '2452E8DBF71F', '', '', '', '', '', ''],                 // 시리얼만 있고 값 없음
+  ['', '2452E8DBF71F', '', '', '', '', '', ''],                 // 같은 빈 줄 반복
+  ['', 'AAAAAAAAAAAA', '', '', '', '', '', ''],
+  ['', 'AAAAAAAAAAAA', 'CT1', '2025-01-01', '1', '2', '3', '']];  // 빈 줄 뒤에 값 있는 줄 -> 값 사용
+const fr = R.parseSapMatrix(full);
+assert.strictEqual(fr.count, 3);
+assert.strictEqual(fr.map['2452E8DBF71F'], '');
+assert.strictEqual(fr.map['AAAAAAAAAAAA'], 'CT1');
+assert.deepStrictEqual(fr.info['S802C0F23033DC19FD5'], { created: '2024-01-03', order: '0609521605', item: '1910', delivery: '0423688496' });
+// 메모리: S 없는 시리얼로도 찾고, 앞자리 0 유지
+let m = R.lookupRow(fr.map, { type: 'type1', serial: 'S802C0F23033DC19FD5', serialWithoutS: '802C0F23033DC19FD5', model: 'MTC40F2046S1RC48BA1' }, fr.info);
+assert.deepStrictEqual(m, { confirmed: 'MTC40F2046S1RC48BA1R', status: '불일치', info: fr.info['S802C0F23033DC19FD5'] });
+// 조회불가: SAP에 시리얼 있는데 값 없음 (미조회와 구분)
+m = R.lookupRow(fr.map, { type: 'type2', serial: '2452E8DBF71F', model: 'CT4000X9SSD9' }, fr.info);
+assert.strictEqual(m.status, '조회불가');
+assert.strictEqual(m.confirmed, '');
+assert.strictEqual(R.lookupRow(fr.map, { type: 'type2', serial: 'FFFFFFFFFFFF' }, fr.info).status, '미조회');
+// 조회불가여도 손으로 고친 값은 유지
+m = R.lookupRow(fr.map, { type: 'type2', serial: '2452E8DBF71F', confirmed: 'FIXED', status: '수동' }, fr.info);
+assert.deepStrictEqual([m.confirmed, m.status], ['FIXED', '수동']);
+// 부가정보 열이 없는 파일도 에러 없이 빈 값
+assert.deepStrictEqual(R.parseSapMatrix(normal).info['2452E8DBF71F'], { created: '2025-01-01', order: '', item: '', delivery: '' });
+console.log('PASS SAP 부가정보 / 조회불가');
 console.log('\nrma-lookup 모두 통과');

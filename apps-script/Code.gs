@@ -22,11 +22,12 @@ var SPREADSHEET_ID = '';
 // 1~9열: 스캔 저장 시 기록. 이 9개 헤더가 맞는 시트만 "스캔 시트"로 인식합니다.
 var SCAN_HEADERS = ['저장일시', '순번', '유형', '시리얼', 'S제외', '모델명', '규격', '경고', '원본'];
 // 10~12열: 브랜드(스캔 시 기록) + RMA 조회 탭이 채우는 값. 예전 시트엔 처음 쓸 때 자동으로 만듭니다.
-var EXTRA_HEADERS = ['브랜드', '확정제품명', '조회상태'];
+// 13~16열: SAP에서 가져온 값 ("도우미용 복사"에 쓰임)
+var EXTRA_HEADERS = ['브랜드', '확정제품명', '조회상태', 'Created on', 'Sales order', 'SO Item No', 'Delivery'];
 var ALL_HEADERS = SCAN_HEADERS.concat(EXTRA_HEADERS);
-var COL = { type: 3, serial: 4, brand: 10, confirmed: 11, status: 12 }; // 1부터 시작하는 열 번호
+var COL = { type: 3, serial: 4, brand: 10, confirmed: 11, status: 12, sap: 13 }; // 1부터 시작하는 열 번호
 var BRAND_LABEL = { crucial: '크루셜', micron: '마이크론' };
-var LOOKUP_STATUS = ['일치', '불일치', '조회됨', '미조회', '수동'];
+var LOOKUP_STATUS = ['일치', '불일치', '조회됨', '조회불가', '미조회', '수동'];
 
 // ------------------------------------------------------------
 // 웹앱 진입점
@@ -195,8 +196,7 @@ function saveScans(name, items) {
         safeText_((it.warnings || []).join(' / ')),
         safeText_(it.raw),
         BRAND_LABEL[it.brand] || '',
-        '', // 확정제품명 (RMA 조회 탭에서 채움)
-        ''  // 조회상태
+        '', '', '', '', '', '' // 확정제품명, 조회상태, SAP 4개 값 (RMA 조회 탭에서 채움)
       ]);
     });
 
@@ -217,7 +217,8 @@ function saveScans(name, items) {
 
 /**
  * 시트의 스캔 행 전부 (RMA 조회 화면용)
- * 반환: { name, rows:[{ row, no, type, serial, serialWithoutS, model, raw, brand, confirmed, status }] }
+ * 반환: { name, rows:[{ row, no, type, serial, serialWithoutS, model, raw, brand, confirmed, status,
+ *                         sap:{ created, order, item, delivery } }] }
  *  - row = 시트의 행 번호 (저장할 때 이 행을 찾아 씁니다)
  *  - brand = 'crucial' | 'micron' | '' (예전 시트는 빈칸 -> 화면이 원본(raw)으로 판별)
  */
@@ -245,7 +246,13 @@ function getLookupRows(name) {
           raw: String(r[8]),
           brand: brandOf[String(r[COL.brand - 1]).trim()] || '',
           confirmed: String(r[COL.confirmed - 1]).trim(),
-          status: String(r[COL.status - 1]).trim()
+          status: String(r[COL.status - 1]).trim(),
+          sap: {
+            created: String(r[COL.sap - 1]).trim(),
+            order: String(r[COL.sap]).trim(),
+            item: String(r[COL.sap + 1]).trim(),
+            delivery: String(r[COL.sap + 2]).trim()
+          }
         });
       });
     }
@@ -257,7 +264,8 @@ function getLookupRows(name) {
 
 /**
  * 조회 결과 저장 (확정제품명 / 조회상태 / 비어 있던 브랜드)
- * updates: [{ row, serial, brand, confirmed, status }]
+ * updates: [{ row, serial, brand, confirmed, status, sap:{ created, order, item, delivery } }]
+ *  - sap 이 없으면 시트에 있던 SAP 값은 그대로 둡니다.
  *  - row 의 시리얼이 serial 과 다르면(그 사이 시트가 바뀜) 그 행은 건너뜁니다.
  * 반환: { saved, skipped }
  */
@@ -275,7 +283,7 @@ function saveLookup(name, updates) {
 
     var n = last - 1;
     var serials = sheet.getRange(2, COL.serial, n, 1).getValues();
-    var range = sheet.getRange(2, COL.brand, n, 3); // 브랜드, 확정제품명, 조회상태
+    var range = sheet.getRange(2, COL.brand, n, EXTRA_HEADERS.length); // 브랜드 ~ Delivery
     var vals = range.getValues();
     var saved = 0, skipped = 0;
 
@@ -289,7 +297,12 @@ function saveLookup(name, updates) {
       var confirmed = String(u.confirmed || '').trim().slice(0, 100);
       if (!vals[i][0] && BRAND_LABEL[u.brand]) vals[i][0] = BRAND_LABEL[u.brand];
       vals[i][1] = safeText_(confirmed);
-      vals[i][2] = confirmed ? status : (status === '미조회' ? status : '');
+      vals[i][2] = confirmed ? status : (status === '미조회' || status === '조회불가' ? status : '');
+      if (u.sap) {
+        ['created', 'order', 'item', 'delivery'].forEach(function (k, j) {
+          vals[i][3 + j] = safeText_(String(u.sap[k] || '').trim().slice(0, 50));
+        });
+      }
       saved++;
     });
 

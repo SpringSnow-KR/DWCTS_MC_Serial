@@ -83,10 +83,12 @@ console.log('PASS 브랜드 열');
 let lk = G.getLookupRows('2026-12-04 1차');
 assert.strictEqual(lk.rows.length, 4);
 assert.deepStrictEqual(lk.rows[0], { row: 2, no: '1', type: 'type1', serial: 'S802C0F23033DC184DF', serialWithoutS: '802C0F23033DC184DF',
-  model: 'MTC40F2046S1RC48BA1', raw: lk.rows[0].raw, brand: 'micron', confirmed: '', status: '' });
+  model: 'MTC40F2046S1RC48BA1', raw: lk.rows[0].raw, brand: 'micron', confirmed: '', status: '',
+  sap: { created: '', order: '', item: '', delivery: '' } });
 assert.strictEqual(lk.rows[1].type, 'type2');
 let sv = G.saveLookup('2026-12-04 1차', [
-  { row: 2, serial: 'S802C0F23033DC184DF', brand: 'micron', confirmed: 'MTC40F2046S1RC48BA1', status: '일치' },
+  { row: 2, serial: 'S802C0F23033DC184DF', brand: 'micron', confirmed: 'MTC40F2046S1RC48BA1', status: '일치',
+    sap: { created: '2024-01-03', order: '0609521605', item: '1910', delivery: '0423688496' } },
   { row: 4, serial: '240847640070', brand: 'crucial', confirmed: '', status: '미조회' },
   { row: 3, serial: 'ZZZZ', confirmed: 'X', status: '수동' },     // 시리얼 다름 -> 건너뜀
   { row: 99, serial: 'A', confirmed: 'X', status: '수동' },        // 없는 행 -> 건너뜀
@@ -94,13 +96,20 @@ let sv = G.saveLookup('2026-12-04 1차', [
 assert.deepStrictEqual(sv, { saved: 2, skipped: 2 });
 lk = G.getLookupRows('2026-12-04 1차');
 assert.deepStrictEqual([lk.rows[0].confirmed, lk.rows[0].status], ['MTC40F2046S1RC48BA1', '일치']);
+// SAP 4개 값: 글자 그대로(앞자리 0 유지) 저장, sap 없이 저장하면 기존 값 유지
+assert.deepStrictEqual(lk.rows[0].sap, { created: '2024-01-03', order: '0609521605', item: '1910', delivery: '0423688496' });
+G.saveLookup('2026-12-04 1차', [{ row: 2, serial: 'S802C0F23033DC184DF', confirmed: 'MTC40F2046S1RC48BA1', status: '일치' }]);
+assert.strictEqual(G.getLookupRows('2026-12-04 1차').rows[0].sap.order, '0609521605');
+// 조회불가 상태 저장 (제품명 비어도 상태는 남음)
+G.saveLookup('2026-12-04 1차', [{ row: 3, serial: '240446F1DF32', confirmed: '', status: '조회불가' }]);
+assert.strictEqual(G.getLookupRows('2026-12-04 1차').rows[1].status, '조회불가');
 assert.deepStrictEqual([lk.rows[2].confirmed, lk.rows[2].status], ['', '미조회']);
 assert.deepStrictEqual([lk.rows[1].confirmed, lk.rows[1].status], ['', '']);
 // 수동 수정 + 수식 차단 + 이상한 상태값 무시
 G.saveLookup('2026-12-04 1차', [{ row: 4, serial: '240847640070', confirmed: '=1+1', status: '수동' }, { row: 3, serial: '240446F1DF32', confirmed: 'CT1', status: 'hack' }]);
 lk = G.getLookupRows('2026-12-04 1차');
 assert.strictEqual(lk.rows[2].confirmed, "'=1+1");
-assert.strictEqual(lk.rows[1].status, '');
+assert.strictEqual(lk.rows[1].status, ''); // 'hack' 같은 이상한 상태값은 버림
 // 저장은 건드리지 않은 열(원본 9열)을 바꾸지 않음
 assert.deepStrictEqual(s.getRange(2, 1, 1, 9).getValues()[0].slice(1, 4), ['1', '메모리', 'S802C0F23033DC184DF']);
 console.log('PASS RMA 조회 저장');

@@ -12,6 +12,8 @@
   var SERIAL_LIKE = /^(S?802[0-9A-Z]{10,}|[0-9A-F]{12})$/i;
   var SERIAL_HEADER = /^serial\s*no\.?$/i;
   var MODEL_HEADER = /^mat\.?\s*desc/i;
+  // 도우미용 복사에 쓰는 SAP 열 (열 이름으로 찾음)
+  var EXTRA_HEADERS = { created: /^created\s*on/i, order: /^sales\s*order/i, item: /^so\s*item/i, delivery: /^delivery/i };
 
   function cell(v) { return v === null || v === undefined ? '' : String(v).trim(); }
 
@@ -19,16 +21,17 @@
   // 열 이름만 믿으면 안 됨: 어떤 달 파일은 'Serial No' 열에 제품명, 'Mat Desc' 열에 시리얼이 들어 있음.
   // 그래서 'Serial No' / 'Mat Desc' 두 열을 찾은 뒤, 내용이 시리얼처럼 생긴 쪽을 시리얼 열로 봄.
   function parseSapMatrix(matrix) {
-    var headerRow = -1, c1 = -1, c2 = -1;
+    var headerRow = -1, c1 = -1, c2 = -1, extraCols = {};
     for (var r = 0; r < Math.min(matrix.length, 30) && headerRow < 0; r++) {
       var row = matrix[r] || [];
-      var a = -1, b = -1;
+      var a = -1, b = -1, ex = {};
       for (var c = 0; c < row.length; c++) {
         var t = cell(row[c]);
         if (SERIAL_HEADER.test(t)) a = c;
         else if (MODEL_HEADER.test(t)) b = c;
+        else Object.keys(EXTRA_HEADERS).forEach(function (k) { if (ex[k] === undefined && EXTRA_HEADERS[k].test(t)) ex[k] = c; });
       }
-      if (a >= 0 && b >= 0) { headerRow = r; c1 = a; c2 = b; }
+      if (a >= 0 && b >= 0) { headerRow = r; c1 = a; c2 = b; extraCols = ex; }
     }
     if (headerRow < 0) throw new Error("'Serial No' 와 'Mat Desc' 열 이름을 찾지 못했습니다. SAP 조회 엑셀이 맞는지 확인하세요.");
 
@@ -48,15 +51,21 @@
     var serialCol = s1 >= s2 ? c1 : c2;
     var modelCol = serialCol === c1 ? c2 : c1;
 
-    var map = {}, count = 0, conflicts = 0;
+    // map: 시리얼 -> 제품명 ('' = SAP에 시리얼만 있고 제품명이 없음 -> 조회불가)
+    // info: 시리얼 -> { created, order, item, delivery }
+    var map = {}, info = {}, count = 0, conflicts = 0;
     data.forEach(function (row) {
-      var serial = cell((row || [])[serialCol]).toUpperCase();
-      var model = cell((row || [])[modelCol]);
-      if (!serial || !model) return;
-      if (map[serial] === undefined) { map[serial] = model; count++; }
-      else if (map[serial] !== model) conflicts++; // 같은 시리얼이 다른 제품명으로 두 번 -> 먼저 나온 것 사용
+      row = row || [];
+      var serial = cell(row[serialCol]).toUpperCase();
+      if (!serial) return;
+      var model = cell(row[modelCol]);
+      var extra = {};
+      ['created', 'order', 'item', 'delivery'].forEach(function (k) { extra[k] = extraCols[k] === undefined ? '' : cell(row[extraCols[k]]); });
+      if (map[serial] === undefined) { map[serial] = model; info[serial] = extra; count++; }
+      else if (map[serial] === '' && model) { map[serial] = model; info[serial] = extra; } // 빈 줄 뒤에 값 있는 줄이 나오면 그걸 사용
+      else if (model && map[serial] !== model) conflicts++; // 같은 시리얼이 다른 제품명으로 두 번 -> 먼저 나온 것 사용
     });
-    return { map: map, count: count, conflicts: conflicts, swapped: serialCol !== c1 };
+    return { map: map, info: info, count: count, conflicts: conflicts, swapped: serialCol !== c1 };
   }
 
   // 메모리는 S 포함 -> S 제외 순서로, 스토리지는 시리얼 그대로 찾음. 못 찾으면 null
@@ -78,17 +87,32 @@
     return a === b || a + 'T' === b || a + '-T' === b;
   }
 
-  // 한 행 조회 -> { confirmed, status }
-  //  status: 일치 | 불일치 | 조회됨(스캔에 모델명 없음) | 미조회 | 수동
-  //  못 찾았을 때 이미 손으로 고친 값(수동)이 있으면 그대로 둠
-  function lookupRow(map, row) {
-    var sap = findModel(map, row);
-    if (sap === null) {
-      if (row.confirmed && row.status === '수동') return { confirmed: row.confirmed, status: '수동' };
-      return { confirmed: '', status: '미조회' };
+  // 같은 규칙으로 SAP 부가정보(Created on 등) 찾기
+  function findInfo(info, row) {
+    var keys = row.type === 'type1'
+      ? [row.serial, row.serialWithoutS, 'S' + row.serial.replace(/^S/, ''), row.serial.replace(/^S/, '')]
+      : [row.serial];
+    for (var i = 0; i < keys.length; i++) {
+      var k = String(keys[i] || '').toUpperCase();
+      if (k && info && info[k]) return info[k];
     }
-    var status = !row.model ? '조회됨' : sameModel(row.model, sap) ? '일치' : '불일치';
-    return { confirmed: sap, status: status };
+    return null;
+  }
+
+  // 한 행 조회 -> { confirmed, status, info }
+  //  status: 일치 | 불일치(SAP 값 있는데 조금 다름) | 조회됨(스캔에 모델명 없음)
+  //          | 조회불가(SAP에 시리얼만 있고 값 없음) | 미조회(SAP에 시리얼 없음) | 수동(직접 고침)
+  //  info: SAP의 { created, order, item, delivery } (없으면 null -> 시트에 저장된 값 유지)
+  //  못 찾았거나 조회불가인데 이미 손으로 고친 값(수동)이 있으면 그대로 둠
+  function lookupRow(map, row, infoMap) {
+    var sap = findModel(map, row);
+    if (sap === null || sap === '') {
+      var status = sap === null ? '미조회' : '조회불가';
+      if (row.confirmed && row.status === '수동') return { confirmed: row.confirmed, status: '수동', info: null };
+      return { confirmed: '', status: status, info: sap === '' ? findInfo(infoMap, row) : null };
+    }
+    var st = !row.model ? '조회됨' : sameModel(row.model, sap) ? '일치' : '불일치';
+    return { confirmed: sap, status: st, info: findInfo(infoMap, row) };
   }
 
   // 집계: 확정제품명(없으면 '(미확정)')별 개수, 브랜드별 합계
@@ -112,7 +136,7 @@
     return { list: list, byBrand: byBrand, unresolved: unresolved, total: rows.length };
   }
 
-  var api = { parseSapMatrix: parseSapMatrix, findModel: findModel, sameModel: sameModel, lookupRow: lookupRow, summarize: summarize };
+  var api = { parseSapMatrix: parseSapMatrix, findModel: findModel, findInfo: findInfo, sameModel: sameModel, lookupRow: lookupRow, summarize: summarize };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
@@ -186,7 +210,9 @@
           row: r.row, no: r.no, type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS,
           model: r.model, raw: r.raw, brand: brand, serverBrand: r.brand,
           orig: { confirmed: r.confirmed, status: r.status },
-          cur: { confirmed: r.confirmed, status: r.status }
+          cur: { confirmed: r.confirmed, status: r.status },
+          sap: r.sap,                 // 화면에 있는 SAP 값 (Created on 등)
+          origSap: JSON.stringify(r.sap)
         };
       });
       st.loaded = true;
@@ -231,20 +257,24 @@
   // 모든 행에 SAP 매칭 적용. SAP에서 못 찾았는데 이미 확정값이 있으면 그 값 유지 (다른 달 파일을 올려도 안 지워짐)
   function applySap() {
     st.rows.forEach(function (r) {
-      var res = RL.lookupRow(st.sap.map, { type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS, model: r.model, confirmed: r.cur.confirmed, status: r.cur.status });
-      if (res.status === '미조회' && r.cur.confirmed) return;
+      var res = RL.lookupRow(st.sap.map, { type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS, model: r.model, confirmed: r.cur.confirmed, status: r.cur.status }, st.sap.info);
+      if ((res.status === '미조회' || res.status === '조회불가') && r.cur.confirmed) return;
       r.cur = { confirmed: res.confirmed, status: res.status };
+      if (res.info) r.sap = res.info; // SAP에서 못 찾으면 시트에 있던 값 유지
     });
   }
 
   // ------------------------------------------------------------
   // 화면
   // ------------------------------------------------------------
-  function isDirty(r) { return r.cur.confirmed !== r.orig.confirmed || r.cur.status !== r.orig.status || !r.serverBrand; }
+  function isDirty(r) {
+    return r.cur.confirmed !== r.orig.confirmed || r.cur.status !== r.orig.status ||
+      JSON.stringify(r.sap) !== r.origSap || !r.serverBrand;
+  }
 
   function visible(r) {
     var f = filterSel.value;
-    if (f === 'check') return r.cur.status === '미조회' || r.cur.status === '불일치' || !r.cur.status;
+    if (f === 'check') return r.cur.status === '미조회' || r.cur.status === '조회불가' || r.cur.status === '불일치' || !r.cur.status;
     if (f === 'micron' || f === 'crucial') return r.brand === f;
     return true;
   }
@@ -266,9 +296,11 @@
   function renderSummary() {
     var sum = RL.summarize(st.rows.map(function (r) { return { brand: r.brand, confirmed: r.cur.confirmed }; }));
     var checks = st.rows.filter(function (r) { return r.cur.status === '불일치'; }).length;
+    var blocked = st.rows.filter(function (r) { return r.cur.status === '조회불가'; }).length;
     el('rmaTotals').innerHTML =
       '전체 <b>' + sum.total + '</b>건 · 크루셜 <b>' + sum.byBrand.crucial + '</b> · 마이크론 <b>' + sum.byBrand.micron + '</b>' +
       (sum.unresolved ? ' · <span class="warn">제품명 미확정 <b>' + sum.unresolved + '</b>건</span>' : ' · 모두 확정') +
+      (blocked ? ' · <span class="warn">조회불가 ' + blocked + '건 (SAP에 시리얼만 있음)</span>' : '') +
       (checks ? ' · <span class="warn">불일치 확인 ' + checks + '건</span>' : '');
 
     var html = sum.list.map(function (x) {
@@ -322,15 +354,8 @@
     return tr;
   }
 
-  // 수량 표 복사: 브랜드 \t 제품명 \t 수량 (엑셀에 바로 붙여넣기)
-  function copySummary() {
-    var sum = JSON.parse(el('rmaSummary').dataset.sum || 'null');
-    if (!sum) return;
-    var lines = sum.list.map(function (x) { return [x.brand === 'micron' ? '마이크론' : '크루셜', x.model, x.count].join('\t'); });
-    if (sum.unresolved) lines.push(['', '(제품명 미확정)', sum.unresolved].join('\t'));
-    lines.push(['', '합계', sum.total].join('\t'));
-    var text = lines.join('\n');
-    var done = function () { A.showToast('수량 표를 복사했습니다.'); };
+  function writeClip(text, okMsg, isWarn) {
+    var done = function () { A.showToast(okMsg, !!isWarn); };
     var fail = function () { A.showToast('복사에 실패했습니다.', true); };
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fail);
     else {
@@ -344,6 +369,32 @@
     }
   }
 
+  // 수량 표 복사: 브랜드 \t 제품명 \t 수량 (엑셀에 바로 붙여넣기)
+  function copySummary() {
+    var sum = JSON.parse(el('rmaSummary').dataset.sum || 'null');
+    if (!sum) return;
+    var lines = sum.list.map(function (x) { return [x.brand === 'micron' ? '마이크론' : '크루셜', x.model, x.count].join('\t'); });
+    if (sum.unresolved) lines.push(['', '(제품명 미확정)', sum.unresolved].join('\t'));
+    lines.push(['', '합계', sum.total].join('\t'));
+    writeClip(lines.join('\n'), '수량 표를 복사했습니다.');
+  }
+
+  // 도우미용 복사: 시트 순번 순서 그대로, 한 줄에
+  //   확정제품명 \t 시리얼 \t Created on \t Sales order \t SO Item No \t Delivery
+  //  - 메모리 시리얼은 S 뺀 값. 값이 없는 칸은 빈칸으로 두고 탭은 그대로 유지
+  //  - 상태(일치/불일치/수동/조회불가/미조회) 상관없이 전부 복사 (필터와도 무관)
+  function copyHelper() {
+    if (!st.rows.length) return;
+    var blank = 0;
+    var lines = st.rows.map(function (r) {
+      var serial = r.type === 'type1' ? (r.serialWithoutS || r.serial.replace(/^S/, '')) : r.serial;
+      var s = r.sap || {};
+      if (!r.cur.confirmed) blank++;
+      return [r.cur.confirmed, serial, s.created || '', s.order || '', s.item || '', s.delivery || ''].join('\t');
+    });
+    writeClip(lines.join('\n'), '도우미용 ' + st.rows.length + '건 복사' + (blank ? ' (제품명 빈 ' + blank + '건 포함)' : ''), !!blank);
+  }
+
   // ------------------------------------------------------------
   // 저장 (바뀐 행만)
   // ------------------------------------------------------------
@@ -354,12 +405,12 @@
     st.saving = true;
     renderSummary();
     var updates = targets.map(function (r) {
-      return { row: r.row, serial: r.serial, brand: r.brand, confirmed: r.cur.confirmed, status: r.cur.status };
+      return { row: r.row, serial: r.serial, brand: r.brand, confirmed: r.cur.confirmed, status: r.cur.status, sap: r.sap };
     });
     A.gs().withSuccessHandler(function (res) {
       st.saving = false;
       if (name === st.sheet) {
-        targets.forEach(function (r) { r.orig = { confirmed: r.cur.confirmed, status: r.cur.status }; r.serverBrand = r.brand; });
+        targets.forEach(function (r) { r.orig = { confirmed: r.cur.confirmed, status: r.cur.status }; r.origSap = JSON.stringify(r.sap); r.serverBrand = r.brand; });
         renderSummary();
       }
       A.showToast(res.saved + "건 저장했습니다." + (res.skipped ? ' (' + res.skipped + '건은 시트가 바뀌어 건너뜀 - 새로고침 하세요)' : ''), !!res.skipped);
@@ -393,6 +444,7 @@
     filterSel.addEventListener('change', render);
     saveBtn.addEventListener('click', save);
     copyBtn.addEventListener('click', copySummary);
+    el('rmaHelperBtn').addEventListener('click', copyHelper);
   }
   init();
 })();
