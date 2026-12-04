@@ -22,6 +22,8 @@
   var soundToggle = document.getElementById('soundToggle');
   var dupCountLabel = document.getElementById('dupCountLabel');
   var failCountLabel = document.getElementById('failCountLabel');
+  var crucialCountLabel = document.getElementById('crucialCountLabel');
+  var micronCountLabel = document.getElementById('micronCountLabel');
 
   // 스캔 결과 전체 (스캔한 순서대로). 화면은 매번 이 배열로부터 다시 그립니다.
   // entry: { id, parsed }
@@ -29,6 +31,7 @@
   var nextId = 1;
   var includeWithoutS = true;
   var scanBuffer = '';
+  var activeTab = 1; // 1: 시리얼 스캔, 2: RMA 조회 (2번 탭에서는 스캔 입력칸이 포커스를 뺏지 않음)
 
   // ------------------------------------------------------------
   // 유틸
@@ -89,8 +92,9 @@
   // ------------------------------------------------------------
   // 스캔 입력창 포커스 유지 (버튼/토글을 눌러도 바로 다음 스캔 가능)
   // ------------------------------------------------------------
-  function keepFocus() { scanInput.focus(); }
+  function keepFocus() { if (activeTab === 1) scanInput.focus(); }
   document.addEventListener('click', function (e) {
+    if (activeTab !== 1) return;
     // 시트 선택칸·시트 이름 입력칸 등을 누를 때는 포커스를 뺏지 않음
     if (e.target.closest && e.target.closest('select, input[type="text"]:not(#scanInput), .keep-own-focus')) return;
     // 버튼이 다른 입력칸으로 포커스를 옮긴 경우(예: + 새 시트 -> 이름 칸)도 그대로 둠
@@ -301,7 +305,7 @@
   //  - saved: 이 화면에서 시트에 저장까지 끝난 건 (어느 시트든 한 번 저장했으면 다시 안 보냄)
   function computeView() {
     var firstByKey = {};
-    var num = 0, dup = 0, fail = 0, unsaved = 0;
+    var num = 0, dup = 0, fail = 0, unsaved = 0, crucial = 0, micron = 0;
     var view = entries.map(function (e) {
       var key = SP.dedupKey(e.parsed);
       var v = { entry: e, key: key, num: null, dupOf: null, sheetDup: false, saved: false };
@@ -316,18 +320,21 @@
         dup++;
       } else {
         v.num = ++num;
+        if (e.parsed.brand === 'micron') micron++; else crucial++;
         v.saved = !!e.savedSheet;
         if (!v.saved) unsaved++;
         firstByKey[key] = v;
       }
       return v;
     });
-    return { rows: view, total: num, dup: dup, fail: fail, unsaved: unsaved };
+    return { rows: view, total: num, dup: dup, fail: fail, unsaved: unsaved, crucial: crucial, micron: micron };
   }
 
   function render(highlightIds) {
     var view = computeView();
     countLabel.textContent = view.total;
+    crucialCountLabel.textContent = view.crucial;
+    micronCountLabel.textContent = view.micron;
     dupCountLabel.textContent = view.dup;
     failCountLabel.textContent = view.fail;
     updateSaveButton(view);
@@ -373,6 +380,12 @@
     tag.className = 'tag ' + parsed.type;
     tag.textContent = parsed.type === 'type1' ? '메모리' : parsed.type === 'type2' ? '스토리지' : '미확인';
     tagTd.appendChild(tag);
+    if (parsed.brand) {
+      var brandTag = document.createElement('span');
+      brandTag.className = 'tag brand brand-' + parsed.brand;
+      brandTag.textContent = parsed.brand === 'micron' ? '마이크론' : '크루셜';
+      tagTd.appendChild(brandTag);
+    }
     tr.appendChild(tagTd);
 
     // 시리얼
@@ -497,6 +510,7 @@
   }
   document.addEventListener('keydown', function (e) {
     var t = document.activeElement;
+    if (activeTab !== 1) return;
     var inOtherField = t && t !== scanInput && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && t.type !== 'checkbox';
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyZ' && lastRemoved && !inOtherField) {
       e.preventDefault();
@@ -703,6 +717,7 @@
     var r = v.entry.parsed;
     return {
       type: r.type,
+      brand: r.brand || '',
       serial: r.type === 'type1' ? r.serialWithS : r.serial,
       serialWithoutS: r.type === 'type1' ? r.serialWithoutS : '',
       model: r.model || '',
@@ -814,6 +829,25 @@
     saveState();
     keepFocus();
   });
+
+  // ------------------------------------------------------------
+  // 탭 전환 (① 시리얼 스캔 / ② RMA 조회). ② 탭 동작은 js/rma-app.js 에 있음
+  // ------------------------------------------------------------
+  var tabBtns = document.querySelectorAll('.tab-btn');
+  function showTab(n) {
+    activeTab = n;
+    Array.prototype.forEach.call(tabBtns, function (b) { b.classList.toggle('active', Number(b.dataset.tab) === n); });
+    document.getElementById('tab1').hidden = n !== 1;
+    document.getElementById('tab2').hidden = n !== 2;
+    if (n === 1) keepFocus();
+    document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: n } }));
+  }
+  Array.prototype.forEach.call(tabBtns, function (b) {
+    b.addEventListener('click', function () { showTab(Number(b.dataset.tab)); });
+  });
+
+  // ② 탭 코드가 가져다 쓰는 공용 도구
+  window.AppShared = { showToast: showToast, escapeHtml: escapeHtml, sheetEnabled: sheet.enabled, gs: gs };
 
   loadState();
   soundToggle.checked = soundOn;

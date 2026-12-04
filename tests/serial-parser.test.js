@@ -52,6 +52,17 @@ assert.strictEqual(parseSerialLine('S802ABC').warnings.length, 1);           // 
 assert.ok(parseSerialLine('SN:2117G5A1B2C3').warnings.some(w => w.includes('A-F'))); // 허용 외 문자
 console.log('PASS 경고/빈 줄');
 
+// 브랜드 구분: 형식으로 판단 (마이크론 = 괄호 라벨 메모리 / SN+MPN+PSID 스토리지)
+const brand = l => parseSerialLine(l).brand;
+assert.strictEqual(brand('(L)64GB 2RX4(S)802C0F23033DC184DF(P)MTC40F2046S1RC48BA1(c)IGCC'), 'micron');
+assert.strictEqual(brand('SN:240446F1DF32MPN:MTFDKBK1T0QFM-1BD1AABYYPSID:576E6ADEA71959C442A7EDFF56BBCBEB'), 'micron');
+assert.strictEqual(brand('https://cru.to/?p=CT500&s=2117E5A1B2C3'), 'crucial');
+assert.strictEqual(brand('PN:CT500P3;SN:2117E5A1B2C3'), 'crucial');
+assert.strictEqual(brand('S802C0F220133D5146A'), 'crucial'); // S802C0F 로 시작해도 형식이 단독이면 크루셜
+assert.strictEqual(brand('21172ED24D6B'), 'crucial');
+assert.strictEqual(brand('hello'), undefined);
+console.log('PASS 브랜드 구분');
+
 // 중복 판정: 형식이 달라도 같은 시리얼이면 같은 키
 const { dedupKey, toSinoKorean } = require('../js/serial-parser');
 assert.strictEqual(

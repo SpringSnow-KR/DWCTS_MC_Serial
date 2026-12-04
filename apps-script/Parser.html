@@ -62,6 +62,7 @@
   //  type1(메모리)  : serialWithS, serialWithoutS, model, desc
   //  type2(스토리지): serial, model
   //  unknown        : 인식 실패
+  //  brand: 'crucial' | 'micron' (unknown 은 없음)
   function parseSerialLine(rawLine) {
     // 제어문자(스캐너 GS/RS 등) -> 공백, 앞뒤 공백 제거, 한글 자판 글자 복원
     var line = restoreHangulKeys(String(rawLine || '').replace(/[\x00-\x1F\x7F]/g, ' ').trim());
@@ -96,7 +97,8 @@
           serialWithS: 'S' + bs,
           serialWithoutS: bs,
           model: bracketModel ? bracketModel[1].toUpperCase() : null,
-          desc: bracketDesc ? bracketDesc[1].trim() : null
+          desc: bracketDesc ? bracketDesc[1].trim() : null,
+          micronForm: true // 괄호 라벨 QR은 마이크론 형식
         };
       }
     }
@@ -107,7 +109,8 @@
     if (!result) {
       var kv = readKeyValues(line);
       if (kv.SN) {
-        result = { type: 'type2', raw: line, serial: kv.SN.toUpperCase(), model: (kv.MPN || kv.PN || '').toUpperCase() || null };
+        result = { type: 'type2', raw: line, serial: kv.SN.toUpperCase(), model: (kv.MPN || kv.PN || '').toUpperCase() || null,
+                   micronForm: !!kv.MPN }; // SN/MPN/PSID 붙은 QR은 마이크론 형식 (PN:..;SN:.. 은 크루셜)
       }
     }
 
@@ -123,6 +126,10 @@
     }
 
     if (!result) return { type: 'unknown', raw: line, warnings: [] };
+
+    // 브랜드: 마이크론 형식 QR이거나 모델명이 MT로 시작하면 마이크론, 그 외는 크루셜
+    result.brand = (result.micronForm || /^MT/i.test(result.model || '')) ? 'micron' : 'crucial';
+    delete result.micronForm;
 
     // ---- 길이/문자 검증 ----
     var warnings = [];

@@ -14,7 +14,7 @@ const G = new Proxy({}, { get: (_, fn) => (...args) => {
 // 화면이 보내는 것과 똑같이 item 만들기
 const item = line => {
   const r = parseSerialLine(line);
-  return { type: r.type, serial: r.type === 'type1' ? r.serialWithS : r.serial,
+  return { type: r.type, brand: r.brand, serial: r.type === 'type1' ? r.serialWithS : r.serial,
     serialWithoutS: r.serialWithoutS || '', model: r.model || '', desc: r.desc || '', warnings: r.warnings, raw: r.raw };
 };
 
@@ -73,5 +73,48 @@ assert.strictEqual(ss.getSheetByName('수식').getLastRow(), 2);
 assert.throws(() => G.saveScans('없는시트', [item(lines[0])]), /찾을 수 없습니다/);
 assert.throws(() => G.saveScans('수식', []), /없습니다/);
 console.log('PASS 수식 차단/예외');
+
+// 7) 브랜드 저장 + 12열 헤더
+assert.deepStrictEqual(s.getRange(1, 10, 1, 3).getValues()[0], ['브랜드', '확정제품명', '조회상태']);
+assert.deepStrictEqual(s.getRange(2, 10, 3, 1).getValues().map(r => r[0]), ['마이크론', '마이크론', '크루셜']);
+console.log('PASS 브랜드 열');
+
+// 8) RMA 조회: 행 읽기 -> 저장 -> 다시 읽기
+let lk = G.getLookupRows('2026-12-04 1차');
+assert.strictEqual(lk.rows.length, 4);
+assert.deepStrictEqual(lk.rows[0], { row: 2, no: '1', type: 'type1', serial: 'S802C0F23033DC184DF', serialWithoutS: '802C0F23033DC184DF',
+  model: 'MTC40F2046S1RC48BA1', raw: lk.rows[0].raw, brand: 'micron', confirmed: '', status: '' });
+assert.strictEqual(lk.rows[1].type, 'type2');
+let sv = G.saveLookup('2026-12-04 1차', [
+  { row: 2, serial: 'S802C0F23033DC184DF', brand: 'micron', confirmed: 'MTC40F2046S1RC48BA1', status: '일치' },
+  { row: 4, serial: '240847640070', brand: 'crucial', confirmed: '', status: '미조회' },
+  { row: 3, serial: 'ZZZZ', confirmed: 'X', status: '수동' },     // 시리얼 다름 -> 건너뜀
+  { row: 99, serial: 'A', confirmed: 'X', status: '수동' },        // 없는 행 -> 건너뜀
+]);
+assert.deepStrictEqual(sv, { saved: 2, skipped: 2 });
+lk = G.getLookupRows('2026-12-04 1차');
+assert.deepStrictEqual([lk.rows[0].confirmed, lk.rows[0].status], ['MTC40F2046S1RC48BA1', '일치']);
+assert.deepStrictEqual([lk.rows[2].confirmed, lk.rows[2].status], ['', '미조회']);
+assert.deepStrictEqual([lk.rows[1].confirmed, lk.rows[1].status], ['', '']);
+// 수동 수정 + 수식 차단 + 이상한 상태값 무시
+G.saveLookup('2026-12-04 1차', [{ row: 4, serial: '240847640070', confirmed: '=1+1', status: '수동' }, { row: 3, serial: '240446F1DF32', confirmed: 'CT1', status: 'hack' }]);
+lk = G.getLookupRows('2026-12-04 1차');
+assert.strictEqual(lk.rows[2].confirmed, "'=1+1");
+assert.strictEqual(lk.rows[1].status, '');
+// 저장은 건드리지 않은 열(원본 9열)을 바꾸지 않음
+assert.deepStrictEqual(s.getRange(2, 1, 1, 9).getValues()[0].slice(1, 4), ['1', '메모리', 'S802C0F23033DC184DF']);
+console.log('PASS RMA 조회 저장');
+
+// 9) 예전 시트(9열만)도 읽고 저장하면 12열로 자동 확장
+const old = ss.insertSheet('옛날 시트');
+old.getRange(1, 1, 1, 9).setValues([['저장일시', '순번', '유형', '시리얼', 'S제외', '모델명', '규격', '경고', '원본']]);
+old.getRange(2, 1, 1, 9).setValues([['t', '1', '스토리지', '240847640070', '', 'CT500', '', '', 'raw']]);
+lk = G.getLookupRows('옛날 시트');
+assert.strictEqual(lk.rows.length, 1);
+assert.strictEqual(lk.rows[0].brand, '');
+assert.deepStrictEqual(old.getRange(1, 10, 1, 3).getValues()[0], ['브랜드', '확정제품명', '조회상태']);
+G.saveLookup('옛날 시트', [{ row: 2, serial: '240847640070', brand: 'crucial', confirmed: 'CT500', status: '조회됨' }]);
+assert.deepStrictEqual(old.getRange(2, 10, 1, 3).getValues()[0], ['크루셜', 'CT500', '조회됨']);
+console.log('PASS 예전 시트 호환');
 
 console.log('\nCode.gs 모두 통과');

@@ -12,9 +12,14 @@
     <h1 class="app-title">QR 시리얼 추출기</h1>
   </header>
 
+  <nav class="tab-bar" id="tabBar">
+    <button type="button" class="tab-btn active" data-tab="1">① 시리얼 스캔</button>
+    <button type="button" class="tab-btn" data-tab="2">② RMA 조회</button>
+  </nav>
+
   <div id="toast" class="toast"></div>
 
-  <main>
+  <main id="tab1">
     <p class="serial-sub">QR 스캐너로 인식된 문자열에서 시리얼 값만 자동으로 구분합니다. 스캐너가 입력 후 보내는 Enter를 줄 구분 기준으로 사용합니다. 같은 시리얼을 또 찍으면 '중복'으로 표시되고 전체 복사에서 빠집니다. (Esc: 입력 중인 줄 지우기 · Ctrl+Z: 방금 지운 건 되돌리기)</p>
 
     <!-- 구글 시트 저장 (앱스크립트 웹앱으로 열었을 때만 보임) -->
@@ -40,7 +45,7 @@
       <div class="serial-toolbar">
         <button type="button" id="copyAllBtn" class="copy-all-btn">전체 복사</button>
         <button type="button" id="clearResultsBtn" class="clear-btn">전체 지우기</button>
-        <span class="count-label">정상 <b id="countLabel">0</b>건 · 중복 <b id="dupCountLabel" class="dup-count">0</b>건 · 실패 <b id="failCountLabel">0</b>건</span>
+        <span class="count-label">정상 <b id="countLabel">0</b>건 (<span class="brand-count crucial">크루셜 <b id="crucialCountLabel">0</b></span> · <span class="brand-count micron">마이크론 <b id="micronCountLabel">0</b></span>) · 중복 <b id="dupCountLabel" class="dup-count">0</b>건 · 실패 <b id="failCountLabel">0</b>건</span>
         <label class="sound-switch" title="찍힐 때마다 순번을 소리로 읽어줌 (중복이면 '중복')">
           <span class="mode-label">소리</span>
           <span class="switch">
@@ -64,7 +69,7 @@
         <thead>
           <tr>
             <th style="width:60px;">순번</th>
-            <th style="width:80px;">유형</th>
+            <th style="width:130px;">유형</th>
             <th>
               <div class="th-with-toggle">
                 <span>시리얼 결과</span>
@@ -88,7 +93,71 @@
     <div id="emptyMsg" class="empty-msg">아직 스캔된 데이터가 없습니다.</div>
   </main>
 
+  <main id="tab2" hidden>
+    <p class="serial-sub">① 탭에서 시트에 저장한 시리얼을 SAP 조회 엑셀과 맞춰 <b>제품명</b>을 확정하고, 제품명별 수량을 셉니다. 못 찾은 건은 직접 입력하세요. (엑셀 파일은 이 브라우저에서만 읽고 서버로 올리지 않습니다)</p>
+
+    <div class="sheet-bar" id="rmaNoSheet" hidden>
+      <div class="sheet-info error">구글 시트 웹앱으로 열었을 때만 쓸 수 있습니다. (index.html 을 그냥 연 상태에서는 사용 불가)</div>
+    </div>
+
+    <div class="sheet-bar" id="rmaBar">
+      <div class="sheet-row">
+        <label for="rmaSheetSelect">조회할 시트</label>
+        <select id="rmaSheetSelect"></select>
+        <button type="button" id="rmaReloadBtn">새로고침</button>
+      </div>
+      <div class="sheet-row">
+        <label for="sapFile">SAP 조회 엑셀</label>
+        <input type="file" id="sapFile" accept=".xlsx,.xls,.csv">
+      </div>
+      <div class="sheet-info" id="rmaInfo"></div>
+    </div>
+
+    <div class="rma-summary" id="rmaSummary" hidden>
+      <div class="rma-totals" id="rmaTotals"></div>
+      <div class="rma-actions">
+        <button type="button" id="rmaCopyBtn" class="copy-all-btn">수량 표 복사</button>
+        <button type="button" id="rmaSaveBtn" class="save-btn" disabled>조회결과 시트에 저장 (0건)</button>
+        <label class="rma-filter">보기
+          <select id="rmaFilter">
+            <option value="all">전체</option>
+            <option value="check">확인 필요 (미조회·불일치)</option>
+            <option value="micron">마이크론만</option>
+            <option value="crucial">크루셜만</option>
+          </select>
+        </label>
+      </div>
+      <div class="serial-table-wrap">
+        <table class="rma-qty-table">
+          <thead><tr><th style="width:90px;">브랜드</th><th>제품명</th><th style="width:80px;">수량</th></tr></thead>
+          <tbody id="rmaQtyBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="serial-table-wrap" id="rmaTableWrap" hidden>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:50px;">순번</th>
+            <th style="width:90px;">브랜드</th>
+            <th style="width:70px;">유형</th>
+            <th>시리얼</th>
+            <th style="width:200px;">스캔한 모델명</th>
+            <th style="width:260px;">확정 제품명 (고치면 '수동')</th>
+            <th style="width:80px;">상태</th>
+          </tr>
+        </thead>
+        <tbody id="rmaBody"></tbody>
+      </table>
+    </div>
+    <div id="rmaEmpty" class="empty-msg">시트를 고르면 저장된 시리얼을 불러옵니다.</div>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <?!= include('Parser'); ?>
   <?!= include('App'); ?>
+  <?!= include('Rma'); ?>
+  
 </body>
 </html>

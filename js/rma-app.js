@@ -1,0 +1,275 @@
+/*
+  rma-app.js : ② RMA 조회 탭 화면 동작
+  - 시트에 저장된 스캔 행 불러오기 -> SAP 조회 엑셀과 시리얼 매칭 -> 확정 제품명/상태 표시
+  - 못 찾은 건은 손으로 입력 ('수동') -> 제품명별 수량 집계 -> 시트에 저장
+  - 매칭/집계 규칙 자체는 js/rma-lookup.js, 시트 읽기/쓰기는 Code.gs (getLookupRows / saveLookup)
+*/
+(function () {
+  'use strict';
+
+  var A = window.AppShared;
+  var RL = window.RmaLookup;
+  var SP = window.SerialParser;
+  var esc = A.escapeHtml;
+
+  var el = function (id) { return document.getElementById(id); };
+  var sheetSelect = el('rmaSheetSelect');
+  var info = el('rmaInfo');
+  var sapFile = el('sapFile');
+  var saveBtn = el('rmaSaveBtn');
+  var copyBtn = el('rmaCopyBtn');
+  var filterSel = el('rmaFilter');
+  var body = el('rmaBody');
+
+  // rows: 시트의 스캔 한 건. cur = 화면에 보이는 값, orig = 시트에 저장돼 있는 값
+  var st = { loaded: false, sheet: '', rows: [], sap: null, sapName: '', saving: false };
+
+  function setInfo(text, isError) {
+    info.textContent = text;
+    info.classList.toggle('error', !!isError);
+  }
+
+  // ------------------------------------------------------------
+  // 시트 목록 / 행 불러오기
+  // ------------------------------------------------------------
+  function loadSheetList() {
+    setInfo('시트 목록 불러오는 중...');
+    A.gs().withSuccessHandler(function (list) {
+      sheetSelect.innerHTML = '';
+      list.forEach(function (s) {
+        var opt = document.createElement('option');
+        opt.value = s.name;
+        opt.textContent = s.name + ' (' + s.count + '건)';
+        sheetSelect.appendChild(opt);
+      });
+      if (!list.length) { setInfo('스캔 시트가 없습니다. ① 탭에서 먼저 저장하세요.', true); return; }
+      sheetSelect.value = st.sheet && list.some(function (s) { return s.name === st.sheet; }) ? st.sheet : list[list.length - 1].name;
+      loadRows();
+    }).withFailureHandler(function (err) {
+      setInfo('시트 목록을 못 불러왔습니다: ' + err.message, true);
+    }).listScanSheets();
+  }
+
+  function loadRows() {
+    var name = sheetSelect.value;
+    if (!name) return;
+    st.sheet = name;
+    setInfo("'" + name + "' 시트 불러오는 중...");
+    A.gs().withSuccessHandler(function (res) {
+      if (res.name !== sheetSelect.value) return;
+      st.rows = res.rows.map(function (r) {
+        var brand = r.brand || (SP.parseSerialLine(r.raw) || {}).brand || 'crucial';
+        return {
+          row: r.row, no: r.no, type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS,
+          model: r.model, raw: r.raw, brand: brand, serverBrand: r.brand,
+          orig: { confirmed: r.confirmed, status: r.status },
+          cur: { confirmed: r.confirmed, status: r.status }
+        };
+      });
+      st.loaded = true;
+      if (st.sap) applySap(); // 이미 SAP 파일을 올려둔 상태면 새 시트에도 바로 적용
+      setInfo("'" + name + "' 시트 " + st.rows.length + '건' + (st.sap ? '' : ' - SAP 조회 엑셀을 올리면 제품명을 찾아줍니다.'));
+      render();
+    }).withFailureHandler(function (err) {
+      setInfo('시트를 못 읽었습니다: ' + err.message, true);
+    }).getLookupRows(name);
+  }
+
+  // ------------------------------------------------------------
+  // SAP 엑셀
+  // ------------------------------------------------------------
+  function readSapFile(file) {
+    if (!window.XLSX) { setInfo('엑셀 읽기 라이브러리를 못 불러왔습니다. 인터넷 연결을 확인하고 새로고침하세요.', true); return; }
+    setInfo('엑셀 읽는 중...');
+    var reader = new FileReader();
+    reader.onerror = function () { setInfo('파일을 읽지 못했습니다.', true); };
+    reader.onload = function () {
+      var parsed = null, lastErr = null;
+      try {
+        var wb = XLSX.read(new Uint8Array(reader.result), { type: 'array' });
+        for (var i = 0; i < wb.SheetNames.length && !parsed; i++) {
+          try {
+            var matrix = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[i]], { header: 1, defval: '', raw: false });
+            parsed = RL.parseSapMatrix(matrix);
+          } catch (e) { lastErr = e; }
+        }
+      } catch (e) { lastErr = e; }
+      if (!parsed) { setInfo('SAP 엑셀을 해석하지 못했습니다: ' + (lastErr ? lastErr.message : '알 수 없는 오류'), true); return; }
+      st.sap = parsed;
+      st.sapName = file.name;
+      if (st.loaded) { applySap(); render(); }
+      var note = parsed.swapped ? ' (Serial No/Mat Desc 열이 뒤바뀐 파일 - 자동 보정)' : '';
+      var conf = parsed.conflicts ? ' / 같은 시리얼에 제품명이 다른 중복 ' + parsed.conflicts + '건(먼저 나온 값 사용)' : '';
+      setInfo('SAP ' + file.name + ': 시리얼 ' + parsed.count + '건 읽음' + note + conf, !!parsed.conflicts);
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  // 모든 행에 SAP 매칭 적용. SAP에서 못 찾았는데 이미 확정값이 있으면 그 값 유지 (다른 달 파일을 올려도 안 지워짐)
+  function applySap() {
+    st.rows.forEach(function (r) {
+      var res = RL.lookupRow(st.sap.map, { type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS, model: r.model, confirmed: r.cur.confirmed, status: r.cur.status });
+      if (res.status === '미조회' && r.cur.confirmed) return;
+      r.cur = { confirmed: res.confirmed, status: res.status };
+    });
+  }
+
+  // ------------------------------------------------------------
+  // 화면
+  // ------------------------------------------------------------
+  function isDirty(r) { return r.cur.confirmed !== r.orig.confirmed || r.cur.status !== r.orig.status || !r.serverBrand; }
+
+  function visible(r) {
+    var f = filterSel.value;
+    if (f === 'check') return r.cur.status === '미조회' || r.cur.status === '불일치' || !r.cur.status;
+    if (f === 'micron' || f === 'crucial') return r.brand === f;
+    return true;
+  }
+
+  function render() {
+    var has = st.rows.length > 0;
+    el('rmaSummary').hidden = !has;
+    el('rmaTableWrap').hidden = !has;
+    el('rmaEmpty').hidden = has;
+    if (!has) { el('rmaEmpty').textContent = st.loaded ? '이 시트에 저장된 시리얼이 없습니다.' : '시트를 고르면 저장된 시리얼을 불러옵니다.'; return; }
+
+    var frag = document.createDocumentFragment();
+    st.rows.forEach(function (r) { if (visible(r)) frag.appendChild(buildRow(r)); });
+    body.innerHTML = '';
+    body.appendChild(frag);
+    renderSummary();
+  }
+
+  function renderSummary() {
+    var sum = RL.summarize(st.rows.map(function (r) { return { brand: r.brand, confirmed: r.cur.confirmed }; }));
+    var checks = st.rows.filter(function (r) { return r.cur.status === '불일치'; }).length;
+    el('rmaTotals').innerHTML =
+      '전체 <b>' + sum.total + '</b>건 · 크루셜 <b>' + sum.byBrand.crucial + '</b> · 마이크론 <b>' + sum.byBrand.micron + '</b>' +
+      (sum.unresolved ? ' · <span class="warn">제품명 미확정 <b>' + sum.unresolved + '</b>건</span>' : ' · 모두 확정') +
+      (checks ? ' · <span class="warn">불일치 확인 ' + checks + '건</span>' : '');
+
+    var html = sum.list.map(function (x) {
+      return '<tr><td><span class="tag brand brand-' + x.brand + '">' + (x.brand === 'micron' ? '마이크론' : '크루셜') + '</span></td>' +
+        '<td>' + esc(x.model) + '</td><td class="qty">' + x.count + '</td></tr>';
+    }).join('');
+    if (sum.unresolved) html += '<tr><td></td><td class="warn" style="color:var(--color-danger)">(제품명 미확정)</td><td class="qty">' + sum.unresolved + '</td></tr>';
+    html += '<tr class="sum"><td></td><td>합계</td><td class="qty">' + sum.total + '</td></tr>';
+    el('rmaQtyBody').innerHTML = html;
+
+    var dirty = st.rows.filter(isDirty).length;
+    saveBtn.textContent = st.saving ? '저장 중...' : '조회결과 시트에 저장 (' + dirty + '건)';
+    saveBtn.disabled = st.saving || dirty === 0;
+    el('rmaSummary').dataset.sum = JSON.stringify(sum);
+  }
+
+  function buildRow(r) {
+    var tr = document.createElement('tr');
+    tr.className = 'st-' + (r.cur.status || '미조회');
+    tr.innerHTML =
+      '<td class="muted">' + esc(r.no) + '</td>' +
+      '<td><span class="tag brand brand-' + r.brand + '">' + (r.brand === 'micron' ? '마이크론' : '크루셜') + '</span></td>' +
+      '<td><span class="tag ' + r.type + '">' + (r.type === 'type1' ? '메모리' : '스토리지') + '</span></td>' +
+      '<td>' + esc(r.serial) + '</td>' +
+      '<td>' + (r.model ? esc(r.model) : '<span class="muted">-</span>') + '</td>' +
+      '<td></td><td></td>';
+
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'model-input';
+    input.value = r.cur.confirmed;
+    input.placeholder = r.model ? '스캔값: ' + r.model : '제품명 입력';
+    input.setAttribute('autocomplete', 'off');
+    var badge = document.createElement('span');
+
+    function paintStatus() {
+      var s = r.cur.status || '미조회';
+      tr.className = 'st-' + s;
+      badge.className = 'st-badge st-' + s;
+      badge.textContent = s;
+    }
+    paintStatus();
+    input.addEventListener('input', function () {
+      var v = input.value.trim();
+      r.cur = { confirmed: v, status: v ? '수동' : '미조회' };
+      paintStatus();
+      renderSummary(); // 입력칸은 다시 그리지 않음 (커서 유지)
+    });
+    tr.children[5].appendChild(input);
+    tr.children[6].appendChild(badge);
+    return tr;
+  }
+
+  // 수량 표 복사: 브랜드 \t 제품명 \t 수량 (엑셀에 바로 붙여넣기)
+  function copySummary() {
+    var sum = JSON.parse(el('rmaSummary').dataset.sum || 'null');
+    if (!sum) return;
+    var lines = sum.list.map(function (x) { return [x.brand === 'micron' ? '마이크론' : '크루셜', x.model, x.count].join('\t'); });
+    if (sum.unresolved) lines.push(['', '(제품명 미확정)', sum.unresolved].join('\t'));
+    lines.push(['', '합계', sum.total].join('\t'));
+    var text = lines.join('\n');
+    var done = function () { A.showToast('수량 표를 복사했습니다.'); };
+    var fail = function () { A.showToast('복사에 실패했습니다.', true); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fail);
+    else {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      ok ? done() : fail();
+    }
+  }
+
+  // ------------------------------------------------------------
+  // 저장 (바뀐 행만)
+  // ------------------------------------------------------------
+  function save() {
+    var targets = st.rows.filter(isDirty);
+    if (!targets.length || st.saving) return;
+    var name = st.sheet;
+    st.saving = true;
+    renderSummary();
+    var updates = targets.map(function (r) {
+      return { row: r.row, serial: r.serial, brand: r.brand, confirmed: r.cur.confirmed, status: r.cur.status };
+    });
+    A.gs().withSuccessHandler(function (res) {
+      st.saving = false;
+      if (name === st.sheet) {
+        targets.forEach(function (r) { r.orig = { confirmed: r.cur.confirmed, status: r.cur.status }; r.serverBrand = r.brand; });
+        renderSummary();
+      }
+      A.showToast(res.saved + "건 저장했습니다." + (res.skipped ? ' (' + res.skipped + '건은 시트가 바뀌어 건너뜀 - 새로고침 하세요)' : ''), !!res.skipped);
+    }).withFailureHandler(function (err) {
+      st.saving = false;
+      renderSummary();
+      A.showToast('저장 실패: ' + err.message + ' - 다시 눌러주세요', true);
+    }).saveLookup(name, updates);
+  }
+
+  // ------------------------------------------------------------
+  // 시작
+  // ------------------------------------------------------------
+  function init() {
+    if (!A.sheetEnabled) {
+      el('rmaNoSheet').hidden = false;
+      el('rmaBar').hidden = true;
+      el('rmaEmpty').hidden = true;
+      return;
+    }
+    var started = false;
+    document.addEventListener('tabchange', function (e) {
+      if (e.detail.tab === 2 && !started) { started = true; loadSheetList(); }
+    });
+    sheetSelect.addEventListener('change', function () { st.loaded = false; loadRows(); });
+    el('rmaReloadBtn').addEventListener('click', function () {
+      if (st.rows.some(isDirty) && !window.confirm('저장 안 된 조회 결과가 있습니다. 새로고침하면 사라집니다. 계속할까요?')) return;
+      loadSheetList();
+    });
+    sapFile.addEventListener('change', function () { if (sapFile.files[0]) readSapFile(sapFile.files[0]); });
+    filterSel.addEventListener('change', render);
+    saveBtn.addEventListener('click', save);
+    copyBtn.addEventListener('click', copySummary);
+  }
+  init();
+})();

@@ -16,13 +16,16 @@ function build() {
     ['<link rel="stylesheet" href="css/style.css">', "<?!= include('Style'); ?>"],
     ['<script src="js/serial-parser.js"></script>', "<?!= include('Parser'); ?>"],
     ['<script src="js/app.js"></script>', "<?!= include('App'); ?>"],
+    // ② RMA 조회 탭: 로직 + 화면 코드를 Rma.html 하나로 합쳐 넣음 (두 번째 태그는 비움)
+    ['<script src="js/rma-lookup.js"></script>', "<?!= include('Rma'); ?>"],
+    ['<script src="js/rma-app.js"></script>', ''],
   ];
   for (const [from, to] of swaps) {
     if (!index.includes(from)) throw new Error('index.html 에서 찾을 수 없음: ' + from);
     index = index.replace(from, to);
   }
   // 템플릿 문법(<? ?>)이 원본에 섞여 있으면 앱스크립트가 오작동하므로 막음
-  for (const f of ['css/style.css', 'js/serial-parser.js', 'js/app.js']) {
+  for (const f of ['css/style.css', 'js/serial-parser.js', 'js/app.js', 'js/rma-lookup.js', 'js/rma-app.js']) {
     if (read(f).includes('<?')) throw new Error(f + ' 에 "<?" 가 있으면 안 됩니다.');
   }
   index = index.replace('<!DOCTYPE html>', '<!DOCTYPE html>\n<!-- ' + NOTE + ' (원본: index.html) -->');
@@ -31,6 +34,7 @@ function build() {
     'Style.html': '<!-- ' + NOTE + ' (원본: css/style.css) -->\n<style>\n' + read('css/style.css') + '</style>\n',
     'Parser.html': '<!-- ' + NOTE + ' (원본: js/serial-parser.js) -->\n<script>\n' + read('js/serial-parser.js') + '</script>\n',
     'App.html': '<!-- ' + NOTE + ' (원본: js/app.js) -->\n<script>\n' + read('js/app.js') + '</script>\n',
+    'Rma.html': '<!-- ' + NOTE + ' (원본: js/rma-lookup.js + js/rma-app.js) -->\n<script>\n' + read('js/rma-lookup.js') + '\n' + read('js/rma-app.js') + '</script>\n',
   };
 }
 

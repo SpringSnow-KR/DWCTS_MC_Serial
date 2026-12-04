@@ -12,6 +12,8 @@ function makeSheet(name) {
     name, cells, formats, frozen: 0,
     getName: () => name,
     getMaxRows: () => 1000,
+    getMaxColumns: () => 26,
+    insertColumnsAfter: () => {},
     getLastRow: () => {
       for (let r = cells.length - 1; r >= 0; r--) if ((cells[r] || []).some(v => v !== '' && v != null)) return r + 1;
       return 0;
