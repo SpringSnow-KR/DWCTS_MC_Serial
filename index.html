@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR 시리얼 추출기</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <h1 class="app-title">QR 시리얼 추출기</h1>
+  </header>
+
+  <div id="toast" class="toast"></div>
+
+  <main>
+    <p class="serial-sub">QR 스캐너로 인식된 문자열에서 시리얼 값만 자동으로 구분합니다. 스캐너가 입력 후 보내는 Enter를 줄 구분 기준으로 사용합니다. (Esc: 입력 중인 줄 지우기)</p>
+
+    <div class="scan-box">
+      <label for="scanInput">여기에 QR 스캔 (커서를 계속 이 칸에 두세요)</label>
+      <input type="text" id="scanInput" placeholder="QR 스캔 대기 중..." autocomplete="off" spellcheck="false">
+      <div class="serial-toolbar">
+        <button type="button" id="copyAllBtn" class="copy-all-btn">전체 복사</button>
+        <button type="button" id="clearResultsBtn" class="clear-btn">전체 지우기</button>
+        <span class="count-label">인식된 건수: <span id="countLabel">0</span></span>
+        <div class="mode-switch">
+          <span class="mode-label active" id="modeLabelDefault">기본 모드</span>
+          <label class="switch">
+            <input type="checkbox" id="rmaToggle">
+            <span class="slider"></span>
+          </label>
+          <span class="mode-label" id="modeLabelRma">RMA 모드</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="serial-table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:80px;">유형</th>
+            <th>
+              <div class="th-with-toggle">
+                <span>시리얼 결과</span>
+                <span class="mini-toggle" title="메모리형 결과에서 S를 제거한 값을 전체 복사에 포함할지 선택">
+                  <span class="mini-toggle-label">S 제외값 포함</span>
+                  <label class="switch mini-switch">
+                    <input type="checkbox" id="includeWithoutSToggle" checked>
+                    <span class="slider"></span>
+                  </label>
+                </span>
+              </div>
+            </th>
+            <th style="width:160px;">모델명</th>
+            <th style="width:70px;">원본</th>
+          </tr>
+        </thead>
+        <tbody id="resultBody"></tbody>
+      </table>
+    </div>
+    <div id="emptyMsg" class="empty-msg">아직 스캔된 데이터가 없습니다.</div>
+  </main>
+
+  <script src="js/serial-parser.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
