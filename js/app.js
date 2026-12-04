@@ -333,6 +333,7 @@
   function render(highlightIds) {
     var view = computeView();
     countLabel.textContent = view.total;
+    updateTypeButtons(view);
     crucialCountLabel.textContent = view.crucial;
     micronCountLabel.textContent = view.micron;
     dupCountLabel.textContent = view.dup;
@@ -349,6 +350,23 @@
     saveState();
     return view;
   }
+
+  // 종류별 복사 버튼에 건수 표시 (0건이면 비활성)
+  var typeBtns = document.querySelectorAll('.type-copy-btn');
+  function updateTypeButtons(view) {
+    // (label = 버튼 이름, 건수 빼고)
+    Array.prototype.forEach.call(typeBtns, function (b) {
+      var n = view.rows.filter(function (v) {
+        return v.num && v.entry.parsed.type === b.dataset.type && v.entry.parsed.brand === b.dataset.brand;
+      }).length;
+      b.querySelector('b').textContent = n;
+      b.disabled = n === 0;
+    });
+  }
+  Array.prototype.forEach.call(typeBtns, function (b) {
+    b.dataset.label = b.textContent.replace(/\s*복사.*$/, '');
+    b.addEventListener('click', function () { copyAllResults(b.dataset.type, b.dataset.brand, b); });
+  });
 
   function buildRow(v, highlightIds) {
     var parsed = v.entry.parsed;
@@ -541,10 +559,16 @@
 
   // 전체 복사: 중복·미확인 제외, 찍은 순서대로. 엑셀 한 열에 붙도록 줄 단위.
   // RMA 모드: 모델명(A열)\t시리얼(B열). 모델명을 모르면 A열은 빈칸
-  function copyAllResults() {
+  //  type/brand 를 주면 그 종류만 (DRAM_CT 등): type1=메모리(DRAM) type2=스토리지(SSD), brand=crucial(CT)/micron(MT)
+  function copyAllResults(type, brand, btn) {
     var view = computeView();
-    var valid = view.rows.filter(function (v) { return v.num; });
-    if (valid.length === 0) return;
+    var valid = view.rows.filter(function (v) {
+      if (!v.num) return false;
+      if (!type) return true;
+      return v.entry.parsed.type === type && v.entry.parsed.brand === brand;
+    });
+    btn = btn || copyAllBtn;
+    if (valid.length === 0) { showToast('복사할 건이 없습니다.', true); return; }
     var isRma = document.body.classList.contains('rma-mode');
     var lines = valid.flatMap(function (v) {
       var r = v.entry.parsed;
@@ -555,7 +579,10 @@
       return [isRma ? ((r.model || '') + '\t' + r.serial) : r.serial];
     });
     writeClipboard(lines.join('\n')).then(
-      function () { flashButton(copyAllBtn, '복사됨! (' + valid.length + '건)'); },
+      function () {
+        if (btn === copyAllBtn) flashButton(btn, '복사됨! (' + valid.length + '건)');
+        else showToast(btn.dataset.label + ' ' + valid.length + '건 복사됨'); // 건수 표시가 든 버튼이라 글자를 바꾸지 않음
+      },
       function () { showToast('복사에 실패했습니다.', true); }
     );
   }
@@ -816,7 +843,7 @@
     loadSheetList();
   }
 
-  copyAllBtn.addEventListener('click', copyAllResults);
+  copyAllBtn.addEventListener('click', function () { copyAllResults(); });
   clearResultsBtn.addEventListener('click', clearResults);
   rmaToggle.addEventListener('change', function (e) { setRmaMode(e.target.checked); });
   includeWithoutSToggle.addEventListener('change', function (e) {
