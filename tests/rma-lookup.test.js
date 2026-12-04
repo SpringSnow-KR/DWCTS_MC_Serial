@@ -86,5 +86,28 @@ m = R.lookupRow(fr.map, { type: 'type2', serial: '2452E8DBF71F', confirmed: 'FIX
 assert.deepStrictEqual([m.confirmed, m.status], ['FIXED', '수동']);
 // 부가정보 열이 없는 파일도 에러 없이 빈 값
 assert.deepStrictEqual(R.parseSapMatrix(normal).info['2452E8DBF71F'], { created: '2025-01-01', order: '', item: '', delivery: '' });
-console.log('PASS SAP 부가정보 / 조회불가');
+// 메모리: SAP에 'S802...' 줄과 '802...' 줄이 따로 있을 때
+const memRow = { type: 'type1', serial: 'S802C0F23033DC19FD5', serialWithoutS: '802C0F23033DC19FD5', model: '' };
+const both = R.parseSapMatrix([
+  ['선택', 'Serial No', 'Mat Desc', 'Created on', 'Sales order', 'SO Item No', 'Delivery'],
+  ['', 'S802C0F23033DC19FD5', '', '', '', '', ''],                       // S 포함 줄은 비어 있고
+  ['', '802C0F23033DC19FD5', 'MTC40F', '2024-01-03', '0609521605', '1910', '0423688496'], // S 뺀 줄에 값
+  ['', 'S802C0F23033DC19FD6', 'AAA', '2024-02-02', '1', '2', '3'],       // S 포함 줄에만 값
+  ['', '802C0F23033DC19FD6', '', '', '', '', ''],
+  ['', 'S802C0F23033DC19FD7', 'S-VAL', 'c1', 'o1', 'i1', 'd1'],          // 둘 다 값 -> S 포함 우선
+  ['', '802C0F23033DC19FD7', 'N-VAL', 'c2', 'o2', 'i2', 'd2'],
+  ['', 'S802C0F23033DC19FD8', '', '', '', '', ''],                       // 둘 다 비어 있음
+  ['', '802C0F23033DC19FD8', '', '', '', '', ''],
+]);
+const mr = n => ({ type: 'type1', serial: 'S802C0F23033DC19FD' + n, serialWithoutS: '802C0F23033DC19FD' + n, model: '' });
+let x = R.lookupRow(both.map, mr(5), both.info);
+assert.deepStrictEqual([x.confirmed, x.status, x.info.order], ['MTC40F', '조회됨', '0609521605']); // S 뺀 줄 값 사용
+x = R.lookupRow(both.map, mr(6), both.info);
+assert.deepStrictEqual([x.confirmed, x.status, x.info.order], ['AAA', '조회됨', '1']);            // S 포함 줄 값 사용
+x = R.lookupRow(both.map, mr(7), both.info);
+assert.deepStrictEqual([x.confirmed, x.info.order], ['S-VAL', 'o1']);                              // 둘 다 있으면 S 포함 우선
+x = R.lookupRow(both.map, mr(8), both.info);
+assert.deepStrictEqual([x.confirmed, x.status], ['', '조회불가']);                                   // 둘 다 비어 있음
+assert.strictEqual(R.lookupRow(both.map, mr(9), both.info).status, '미조회');                        // 아예 없음
+console.log('PASS SAP 부가정보 / 조회불가 / S 유무 두 줄');
 console.log('\nrma-lookup 모두 통과');

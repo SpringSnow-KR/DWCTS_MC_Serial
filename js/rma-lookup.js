@@ -66,16 +66,29 @@
     return { map: map, info: info, count: count, conflicts: conflicts, swapped: serialCol !== c1 };
   }
 
-  // 메모리는 S 포함 -> S 제외 순서로, 스토리지는 시리얼 그대로 찾음. 못 찾으면 null
-  function findModel(map, row) {
+  // SAP에서 시리얼 찾기 -> { key, model }  (못 찾으면 null)
+  //  메모리: SAP에 'S802...' 줄과 '802...' 줄이 따로 있을 수 있음. 둘 다 보고 제품명이 있는 쪽을 씀
+  //   (둘 다 있으면 S 포함 줄 우선, 둘 다 비어 있으면 model '' = 조회불가)
+  //  스토리지: 시리얼 그대로
+  function locate(map, row) {
+    var serial = String(row.serial || '');
     var keys = row.type === 'type1'
-      ? [row.serial, row.serialWithoutS, 'S' + row.serial.replace(/^S/, ''), row.serial.replace(/^S/, '')]
-      : [row.serial];
+      ? [serial, row.serialWithoutS, 'S' + serial.replace(/^S/, ''), serial.replace(/^S/, '')]
+      : [serial];
+    var empty = null;
     for (var i = 0; i < keys.length; i++) {
       var k = String(keys[i] || '').toUpperCase();
-      if (k && map[k] !== undefined) return map[k];
+      if (!k || map[k] === undefined) continue;
+      if (map[k] !== '') return { key: k, model: map[k] };
+      if (!empty) empty = { key: k, model: '' };
     }
-    return null;
+    return empty;
+  }
+
+  // 제품명만 필요할 때: 제품명 / '' (SAP에 시리얼만 있음) / null (SAP에 없음)
+  function findModel(map, row) {
+    var f = locate(map, row);
+    return f ? f.model : null;
   }
 
   // 스캔한 모델명과 SAP 제품명이 같은지 (SAP 쪽 끝의 T / -T 는 포장 구분이라 무시)
@@ -85,32 +98,22 @@
     return a === b || a + 'T' === b || a + '-T' === b;
   }
 
-  // 같은 규칙으로 SAP 부가정보(Created on 등) 찾기
-  function findInfo(info, row) {
-    var keys = row.type === 'type1'
-      ? [row.serial, row.serialWithoutS, 'S' + row.serial.replace(/^S/, ''), row.serial.replace(/^S/, '')]
-      : [row.serial];
-    for (var i = 0; i < keys.length; i++) {
-      var k = String(keys[i] || '').toUpperCase();
-      if (k && info && info[k]) return info[k];
-    }
-    return null;
-  }
-
   // 한 행 조회 -> { confirmed, status, info }
   //  status: 일치 | 불일치(SAP 값 있는데 조금 다름) | 조회됨(스캔에 모델명 없음)
   //          | 조회불가(SAP에 시리얼만 있고 값 없음) | 미조회(SAP에 시리얼 없음) | 수동(직접 고침)
   //  info: SAP의 { created, order, item, delivery } (없으면 null -> 시트에 저장된 값 유지)
-  //  못 찾았거나 조회불가인데 이미 손으로 고친 값(수동)이 있으면 그대로 둠
+  //  SAP 값이 없는(조회불가/미조회) 건은 손으로 고친 값이 있어도 상태는 그대로 둠
+  //  (손으로 고친 이름은 유지하되 SAP 값이 없으니 계속 조회불가/미조회로 보임)
   function lookupRow(map, row, infoMap) {
-    var sap = findModel(map, row);
-    if (sap === null || sap === '') {
-      var status = sap === null ? '미조회' : '조회불가';
+    var f = locate(map, row);
+    var info = f && infoMap && infoMap[f.key] ? infoMap[f.key] : null;
+    if (!f || f.model === '') {
+      var status = !f ? '미조회' : '조회불가';
       if (row.confirmed && row.status === '수동') return { confirmed: row.confirmed, status: '수동', info: null };
-      return { confirmed: '', status: status, info: sap === '' ? findInfo(infoMap, row) : null };
+      return { confirmed: '', status: status, info: info };
     }
-    var st = !row.model ? '조회됨' : sameModel(row.model, sap) ? '일치' : '불일치';
-    return { confirmed: sap, status: st, info: findInfo(infoMap, row) };
+    var st = !row.model ? '조회됨' : sameModel(row.model, f.model) ? '일치' : '불일치';
+    return { confirmed: f.model, status: st, info: info };
   }
 
   // 집계: 확정제품명(없으면 '(미확정)')별 개수, 브랜드별 합계
@@ -134,7 +137,7 @@
     return { list: list, byBrand: byBrand, unresolved: unresolved, total: rows.length };
   }
 
-  var api = { parseSapMatrix: parseSapMatrix, findModel: findModel, findInfo: findInfo, sameModel: sameModel, lookupRow: lookupRow, summarize: summarize };
+  var api = { parseSapMatrix: parseSapMatrix, findModel: findModel, locate: locate, sameModel: sameModel, lookupRow: lookupRow, summarize: summarize };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

@@ -198,7 +198,10 @@
     paintStatus();
     input.addEventListener('input', function () {
       var v = input.value.trim();
-      r.cur = { confirmed: v, status: v ? '수동' : '미조회' };
+      // SAP 값이 있는 건(일치/불일치/조회됨/수동)을 고치면 '수동'.
+      // SAP 값이 없는 건(조회불가/미조회)은 고쳐도 상태 그대로 (SAP 값이 없으면 항상 조회불가/미조회)
+      var noSap = r.cur.status === '조회불가' || r.cur.status === '미조회' || !r.cur.status;
+      r.cur = { confirmed: v, status: noSap ? (r.cur.status || '미조회') : (v ? '수동' : '미조회') };
       paintStatus();
       renderSummary(); // 입력칸은 다시 그리지 않음 (커서 유지)
     });
