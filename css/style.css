@@ -11,6 +11,7 @@
   --color-text: #e6e8eb;
   --color-text-sub: #8a8f98;
   --color-danger: #ff5c5c;
+  --color-warn: #f5c451;
   --radius: 10px;
 }
 
@@ -128,7 +129,7 @@ body.rma-mode .copy-btn { display: none; }
 .serial-table-wrap { overflow-x: auto; }
 table {
   width: 100%;
-  min-width: 560px;
+  min-width: 680px;
   border-collapse: collapse;
   background: var(--color-card);
   border: 1px solid var(--color-border);
@@ -200,3 +201,38 @@ tbody tr.serial-warn-row .serial-cell .value { color: var(--color-danger); font-
   .app-header { padding: 18px 32px; }
   main { padding: 24px 32px; }
 }
+
+/* ---------- 순번 / 중복 / 개별 지우기 ---------- */
+.count-label b { color: var(--color-text); }
+.count-label b.dup-count { color: var(--color-warn); }
+.sound-switch { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+
+td.num { font-weight: 700; font-size: 15px; text-align: right; color: var(--color-text); }
+.dup-badge {
+  display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 6px;
+  border-radius: 999px; background: rgba(245,196,81,0.18); color: var(--color-warn);
+}
+tbody tr.dup-row { background: rgba(245,196,81,0.08); }
+tbody tr.dup-row .serial-cell .value { color: var(--color-warn); text-decoration: line-through; }
+.dup-msg { color: var(--color-warn); font-size: 12px; font-weight: 600; margin-top: 2px; }
+
+button.del-btn {
+  width: 32px; height: 32px; padding: 0;
+  background: transparent; color: var(--color-text-sub);
+  border-color: var(--color-border); font-size: 14px; line-height: 1;
+}
+button.del-btn:hover { color: var(--color-danger); border-color: var(--color-danger); background: rgba(255,92,92,0.12); }
+button.clear-btn.armed { background: var(--color-danger); color: #fff; }
+
+/* 방금 찍은 행(중복이면 원래 행도) 잠깐 강조 */
+tbody tr.flash { animation: rowFlash 1.2s ease-out; }
+@keyframes rowFlash {
+  from { box-shadow: inset 4px 0 0 var(--color-accent2); background: rgba(47,191,113,0.18); }
+  to   { box-shadow: inset 4px 0 0 transparent; }
+}
+tbody tr.dup-row.flash { animation-name: dupFlash; }
+@keyframes dupFlash {
+  from { box-shadow: inset 4px 0 0 var(--color-warn); background: rgba(245,196,81,0.30); }
+  to   { box-shadow: inset 4px 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) { tbody tr.flash { animation: none; } }

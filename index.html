@@ -14,7 +14,7 @@
   <div id="toast" class="toast"></div>
 
   <main>
-    <p class="serial-sub">QR 스캐너로 인식된 문자열에서 시리얼 값만 자동으로 구분합니다. 스캐너가 입력 후 보내는 Enter를 줄 구분 기준으로 사용합니다. (Esc: 입력 중인 줄 지우기)</p>
+    <p class="serial-sub">QR 스캐너로 인식된 문자열에서 시리얼 값만 자동으로 구분합니다. 스캐너가 입력 후 보내는 Enter를 줄 구분 기준으로 사용합니다. 같은 시리얼을 또 찍으면 '중복'으로 표시되고 전체 복사에서 빠집니다. (Esc: 입력 중인 줄 지우기 · Ctrl+Z: 방금 지운 건 되돌리기)</p>
 
     <div class="scan-box">
       <label for="scanInput">여기에 QR 스캔 (커서를 계속 이 칸에 두세요)</label>
@@ -22,7 +22,14 @@
       <div class="serial-toolbar">
         <button type="button" id="copyAllBtn" class="copy-all-btn">전체 복사</button>
         <button type="button" id="clearResultsBtn" class="clear-btn">전체 지우기</button>
-        <span class="count-label">인식된 건수: <span id="countLabel">0</span></span>
+        <span class="count-label">정상 <b id="countLabel">0</b>건 · 중복 <b id="dupCountLabel" class="dup-count">0</b>건 · 실패 <b id="failCountLabel">0</b>건</span>
+        <label class="sound-switch" title="찍힐 때마다 순번을 소리로 읽어줌 (중복이면 '중복')">
+          <span class="mode-label">소리</span>
+          <span class="switch">
+            <input type="checkbox" id="soundToggle" checked>
+            <span class="slider"></span>
+          </span>
+        </label>
         <div class="mode-switch">
           <span class="mode-label active" id="modeLabelDefault">기본 모드</span>
           <label class="switch">
@@ -38,6 +45,7 @@
       <table>
         <thead>
           <tr>
+            <th style="width:56px;">순번</th>
             <th style="width:80px;">유형</th>
             <th>
               <div class="th-with-toggle">
@@ -53,6 +61,7 @@
             </th>
             <th style="width:160px;">모델명</th>
             <th style="width:70px;">원본</th>
+            <th style="width:44px;"></th>
           </tr>
         </thead>
         <tbody id="resultBody"></tbody>

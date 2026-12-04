@@ -6,7 +6,8 @@
 (function () {
   'use strict';
 
-  var parseLine = window.SerialParser.parseSerialLine;
+  var SP = window.SerialParser;
+  var parseLine = SP.parseSerialLine;
 
   var scanInput = document.getElementById('scanInput');
   var resultBody = document.getElementById('resultBody');
@@ -18,9 +19,14 @@
   var includeWithoutSToggle = document.getElementById('includeWithoutSToggle');
   var modeLabelDefault = document.getElementById('modeLabelDefault');
   var modeLabelRma = document.getElementById('modeLabelRma');
+  var soundToggle = document.getElementById('soundToggle');
+  var dupCountLabel = document.getElementById('dupCountLabel');
+  var failCountLabel = document.getElementById('failCountLabel');
 
-  var scanCount = 0;
-  var allResults = [];
+  // 스캔 결과 전체 (스캔한 순서대로). 화면은 매번 이 배열로부터 다시 그립니다.
+  // entry: { id, parsed }
+  var entries = [];
+  var nextId = 1;
   var includeWithoutS = true;
   var scanBuffer = '';
 
@@ -218,52 +224,163 @@
   });
 
   // ------------------------------------------------------------
-  // 결과 표
+  // 소리: 찍힐 때마다 순번을 한국어로 읽어줌 (일, 이, 삼 ...)
+  //  - 중복 = "중복", 인식 실패 = "실패", 길이/문자 이상 = 순번 + "확인"
+  //  - 한국어 음성이 없는 PC면 삑 소리로 대체
   // ------------------------------------------------------------
-  function processLine(rawLine) {
-    var parsed = parseLine(rawLine);
-    if (!parsed) return;
+  var soundOn = true;
+  var koVoice = null;
+  var audioCtx = null;
 
-    scanCount++;
-    countLabel.textContent = scanCount;
-    emptyMsg.style.display = 'none';
+  function pickVoice() {
+    if (!('speechSynthesis' in window)) return;
+    var voices = window.speechSynthesis.getVoices();
+    koVoice = voices.filter(function (v) { return /^ko/i.test(v.lang); })[0] || null;
+  }
+  if ('speechSynthesis' in window) {
+    pickVoice();
+    window.speechSynthesis.addEventListener('voiceschanged', pickVoice);
+  }
 
+  function beep(freq, ms, times) {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      for (var i = 0; i < (times || 1); i++) {
+        var t = audioCtx.currentTime + i * (ms / 1000 + 0.06);
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.15, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start(t);
+        osc.stop(t + ms / 1000);
+      }
+    } catch (e) { /* 소리 장치 없음 - 무시 */ }
+  }
+
+  // kind: 'ok' | 'warn' | 'dup' | 'fail'
+  function announce(kind, number) {
+    if (!soundOn) return;
+    var text = kind === 'dup' ? '중복'
+             : kind === 'fail' ? '실패'
+             : SP.toSinoKorean(number) + (kind === 'warn' ? ' 확인' : '');
+
+    if (koVoice) {
+      var synth = window.speechSynthesis;
+      synth.cancel(); // 빠르게 연속 스캔 시 밀리지 않도록 이전 음성은 끊고 최신 것만
+      var u = new SpeechSynthesisUtterance(text);
+      u.voice = koVoice;
+      u.lang = koVoice.lang;
+      u.rate = 1.5;
+      synth.speak(u);
+    } else if (kind === 'ok') {
+      beep(880, 80, 1);
+    } else if (kind === 'dup') {
+      beep(330, 120, 2);
+    } else {
+      beep(220, 250, 1);
+    }
+  }
+
+  // ------------------------------------------------------------
+  // 결과 표 (entries 배열 -> 화면)
+  // ------------------------------------------------------------
+
+  // entries를 훑어서 순번/중복 정보를 계산합니다.
+  //  - 순번: 중복·미확인을 뺀 "정상 건"에만 1, 2, 3 ... (지우면 자동으로 다시 매김)
+  //  - 중복: 같은 시리얼이 앞에 있으면 그 건의 순번을 기록
+  function computeView() {
+    var firstByKey = {};
+    var num = 0, dup = 0, fail = 0;
+    var view = entries.map(function (e) {
+      var key = SP.dedupKey(e.parsed);
+      var v = { entry: e, num: null, dupOf: null };
+      if (!key) {
+        fail++;
+      } else if (firstByKey[key]) {
+        v.dupOf = firstByKey[key];
+        dup++;
+      } else {
+        v.num = ++num;
+        firstByKey[key] = v;
+      }
+      return v;
+    });
+    return { rows: view, total: num, dup: dup, fail: fail };
+  }
+
+  function render(highlightIds) {
+    var view = computeView();
+    countLabel.textContent = view.total;
+    dupCountLabel.textContent = view.dup;
+    failCountLabel.textContent = view.fail;
+    emptyMsg.style.display = entries.length ? 'none' : 'block';
+
+    var frag = document.createDocumentFragment();
+    for (var i = view.rows.length - 1; i >= 0; i--) { // 최신이 위로
+      frag.appendChild(buildRow(view.rows[i], highlightIds));
+    }
+    resultBody.innerHTML = '';
+    resultBody.appendChild(frag);
+    saveState();
+    return view;
+  }
+
+  function buildRow(v, highlightIds) {
+    var parsed = v.entry.parsed;
     var tr = document.createElement('tr');
+    if (highlightIds && highlightIds.indexOf(v.entry.id) !== -1) tr.classList.add('flash');
 
+    // 순번
+    var numTd = document.createElement('td');
+    numTd.className = 'num';
+    if (v.num) {
+      numTd.textContent = v.num;
+    } else if (v.dupOf) {
+      numTd.innerHTML = '<span class="dup-badge">중복</span>';
+    } else {
+      numTd.textContent = '-';
+    }
+    tr.appendChild(numTd);
+
+    // 유형
     var tagTd = document.createElement('td');
     var tag = document.createElement('span');
     tag.className = 'tag ' + parsed.type;
-    tag.textContent = parsed.type === 'type1' ? '메모리'
-                    : parsed.type === 'type2' ? '스토리지'
-                    : '미확인';
+    tag.textContent = parsed.type === 'type1' ? '메모리' : parsed.type === 'type2' ? '스토리지' : '미확인';
     tagTd.appendChild(tag);
     tr.appendChild(tagTd);
 
+    // 시리얼
     var serialTd = document.createElement('td');
     if (parsed.type === 'type1') {
       serialTd.appendChild(buildSerialRow('S 포함', parsed.serialWithS));
       serialTd.appendChild(buildSerialRow('S 제외', parsed.serialWithoutS));
-      allResults.push({ type: 'type1', serialWithS: parsed.serialWithS, serialWithoutS: parsed.serialWithoutS });
     } else if (parsed.type === 'type2') {
       serialTd.appendChild(buildSerialRow('SN', parsed.serial));
-      allResults.push({ type: 'type2', serial: parsed.serial, model: parsed.model || '' });
     } else {
       var span = document.createElement('span');
       span.className = 'unknown-msg';
       span.textContent = '형식을 인식하지 못했습니다.';
       serialTd.appendChild(span);
     }
-
-    if (parsed.warnings && parsed.warnings.length) {
+    if (v.dupOf) {
+      tr.classList.add('dup-row');
+      var dupMsg = document.createElement('div');
+      dupMsg.className = 'dup-msg';
+      dupMsg.textContent = '이미 찍은 시리얼 (' + v.dupOf.num + '번과 같음) - 전체 복사에서 제외';
+      serialTd.appendChild(dupMsg);
+    } else if (parsed.warnings && parsed.warnings.length) {
       tr.classList.add('serial-warn-row');
       var warn = document.createElement('div');
       warn.className = 'serial-warn';
       warn.textContent = '⚠ ' + parsed.warnings.join(' / ') + ' - 다시 스캔해서 확인하세요';
       serialTd.appendChild(warn);
-      showToast('시리얼 이상: ' + parsed.warnings.join(' / '), true);
     }
     tr.appendChild(serialTd);
 
+    // 모델명
     var modelTd = document.createElement('td');
     if (parsed.type === 'type2' && parsed.model) {
       modelTd.appendChild(buildSerialRow('모델명', parsed.model));
@@ -273,14 +390,80 @@
     }
     tr.appendChild(modelTd);
 
+    // 원본
     var rawTd = document.createElement('td');
-    rawTd.innerHTML = '<span class="raw" title="' + escapeHtml(parsed.raw) + '">' +
-      escapeHtml(truncateText(parsed.raw, 12)) + '</span>';
+    var raw = document.createElement('span');
+    raw.className = 'raw';
+    raw.title = parsed.raw;
+    raw.textContent = truncateText(parsed.raw, 12);
+    rawTd.appendChild(raw);
     tr.appendChild(rawTd);
 
-    resultBody.prepend(tr);
+    // 개별 지우기
+    var delTd = document.createElement('td');
+    var delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'del-btn';
+    delBtn.title = '이 건 지우기';
+    delBtn.setAttribute('aria-label', '이 건 지우기');
+    delBtn.textContent = '✕';
+    delBtn.addEventListener('click', function () { removeEntry(v.entry.id); });
+    delTd.appendChild(delBtn);
+    tr.appendChild(delTd);
+
+    return tr;
+  }
+
+  function processLine(rawLine) {
+    var parsed = parseLine(rawLine);
+    if (!parsed) return;
+
+    var entry = { id: nextId++, parsed: parsed };
+    entries.push(entry);
+
+    // 방금 찍은 건이 중복이면 원래 건도 같이 반짝이게
+    var view = computeView();
+    var me = view.rows[view.rows.length - 1];
+    var highlight = [entry.id];
+    if (me.dupOf) highlight.push(me.dupOf.entry.id);
+    render(highlight);
+
+    if (me.dupOf) {
+      announce('dup');
+      showToast('중복: ' + me.dupOf.num + '번과 같은 시리얼입니다.', true);
+    } else if (!me.num) {
+      announce('fail');
+    } else if (parsed.warnings.length) {
+      announce('warn', me.num);
+      showToast('시리얼 이상: ' + parsed.warnings.join(' / '), true);
+    } else {
+      announce('ok', me.num);
+    }
     keepFocus();
   }
+
+  var lastRemoved = null; // 되돌리기용
+  function removeEntry(id) {
+    var idx = entries.findIndex(function (e) { return e.id === id; });
+    if (idx === -1) return;
+    lastRemoved = { entry: entries[idx], index: idx };
+    entries.splice(idx, 1);
+    render();
+    showToast('1건 지웠습니다. (Ctrl+Z 되돌리기)');
+  }
+  function undoRemove() {
+    if (!lastRemoved) return;
+    entries.splice(lastRemoved.index, 0, lastRemoved.entry);
+    render([lastRemoved.entry.id]);
+    lastRemoved = null;
+    showToast('되돌렸습니다.');
+  }
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyZ' && lastRemoved) {
+      e.preventDefault();
+      undoRemove();
+    }
+  });
 
   function buildSerialRow(label, value) {
     var wrap = document.createElement('div');
@@ -303,20 +486,23 @@
     return wrap;
   }
 
-  // 전체 복사: 엑셀 한 열에 붙도록 줄 단위.
+  // 전체 복사: 중복·미확인 제외, 찍은 순서대로. 엑셀 한 열에 붙도록 줄 단위.
   // RMA 모드: 스토리지 = 모델명(A열)\t시리얼(B열), 메모리 = (빈 A열)\t시리얼
   function copyAllResults() {
-    if (allResults.length === 0) return;
+    var view = computeView();
+    var valid = view.rows.filter(function (v) { return v.num; });
+    if (valid.length === 0) return;
     var isRma = document.body.classList.contains('rma-mode');
-    var lines = allResults.flatMap(function (r) {
+    var lines = valid.flatMap(function (v) {
+      var r = v.entry.parsed;
       if (r.type === 'type1') {
         var values = includeWithoutS ? [r.serialWithS, r.serialWithoutS] : [r.serialWithS];
-        return isRma ? values.map(function (v) { return '\t' + v; }) : values;
+        return isRma ? values.map(function (x) { return '\t' + x; }) : values;
       }
-      return [isRma ? (r.model + '\t' + r.serial) : r.serial];
+      return [isRma ? ((r.model || '') + '\t' + r.serial) : r.serial];
     });
     writeClipboard(lines.join('\n')).then(
-      function () { flashButton(copyAllBtn, '복사됨! (' + allResults.length + '건)'); },
+      function () { flashButton(copyAllBtn, '복사됨! (' + valid.length + '건)'); },
       function () { showToast('복사에 실패했습니다.', true); }
     );
   }
@@ -328,13 +514,51 @@
     keepFocus();
   }
 
+  // 전체 지우기: 100~200건을 한 번에 날리지 않도록 2초 안에 한 번 더 눌러야 지워짐
+  var clearArmed = null;
   function clearResults() {
-    resultBody.innerHTML = '';
-    scanCount = 0;
-    countLabel.textContent = 0;
-    allResults = [];
-    emptyMsg.style.display = 'block';
+    if (!entries.length) return;
+    if (!clearArmed) {
+      clearResultsBtn.textContent = '한 번 더 누르면 ' + entries.length + '건 삭제';
+      clearResultsBtn.classList.add('armed');
+      clearArmed = setTimeout(disarmClear, 2000);
+      return;
+    }
+    disarmClear();
+    entries = [];
+    lastRemoved = null;
+    render();
     keepFocus();
+  }
+  function disarmClear() {
+    clearTimeout(clearArmed);
+    clearArmed = null;
+    clearResultsBtn.textContent = '전체 지우기';
+    clearResultsBtn.classList.remove('armed');
+  }
+
+  // ------------------------------------------------------------
+  // 새로고침/창 닫힘에 대비해 브라우저에 자동 저장 (이 PC·이 브라우저에만 남음)
+  // ------------------------------------------------------------
+  var STORE_KEY = 'qrSerialExtractor.v1';
+  function saveState() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        raws: entries.map(function (e) { return e.parsed.raw; }),
+        sound: soundOn
+      }));
+    } catch (e) { /* 저장 불가 환경 - 무시 */ }
+  }
+  function loadState() {
+    try {
+      var data = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (!data) return;
+      (data.raws || []).forEach(function (raw) {
+        var parsed = parseLine(raw);
+        if (parsed) entries.push({ id: nextId++, parsed: parsed });
+      });
+      if (data.sound === false) soundOn = false;
+    } catch (e) { /* 무시 */ }
   }
 
   copyAllBtn.addEventListener('click', copyAllResults);
@@ -344,6 +568,15 @@
     includeWithoutS = e.target.checked;
     keepFocus();
   });
+  soundToggle.addEventListener('change', function (e) {
+    soundOn = e.target.checked;
+    if (!soundOn && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+    saveState();
+    keepFocus();
+  });
 
+  loadState();
+  soundToggle.checked = soundOn;
+  render();
   keepFocus();
 })();

@@ -43,5 +43,20 @@ assert.strictEqual(parseSerialLine('S802ABC').warnings.length, 1);           // 
 assert.ok(parseSerialLine('SN:2117G5A1B2C3').warnings.some(w => w.includes('A-F'))); // 허용 외 문자
 console.log('PASS 경고/빈 줄');
 
+// 중복 판정: 형식이 달라도 같은 시리얼이면 같은 키
+const { dedupKey, toSinoKorean } = require('../js/serial-parser');
+assert.strictEqual(
+  dedupKey(parseSerialLine('https://cru.to/?p=CT500&s=2117E5A1B2C3')),
+  dedupKey(parseSerialLine('PN:CT500;SN:2117e5a1b2c3')));
+assert.notStrictEqual(dedupKey(parseSerialLine('S802ABCDEFGHIJKLMN1')), dedupKey(parseSerialLine('S802ABCDEFGHIJKLMN2')));
+assert.strictEqual(dedupKey(parseSerialLine('hello')), null);
+console.log('PASS 중복 키');
+
+// 한자어 수사
+const sino = { 1: '일', 5: '오', 10: '십', 11: '십일', 20: '이십', 100: '백', 101: '백일', 110: '백십',
+  125: '백이십오', 200: '이백', 1000: '천', 2024: '이천이십사' };
+for (const [n, w] of Object.entries(sino)) assert.strictEqual(toSinoKorean(n), w, n);
+console.log('PASS 한자어 수사');
+
 if (fail) { console.log(`\n${fail}건 실패`); process.exit(1); }
 console.log('\n모두 통과');

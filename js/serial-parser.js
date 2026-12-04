@@ -108,10 +108,38 @@
     return result;
   }
 
+  // 중복 판정 기준값: 메모리 = S 포함 시리얼, 스토리지 = SN, 미확인 = null(중복 판정 안 함)
+  function dedupKey(parsed) {
+    if (!parsed) return null;
+    if (parsed.type === 'type1') return 'M:' + parsed.serialWithS;
+    if (parsed.type === 'type2') return 'S:' + parsed.serial;
+    return null;
+  }
+
+  // 숫자 -> 한자어 수사 (음성 안내용). 1 -> 일, 10 -> 십, 125 -> 백이십오, 2000 -> 이천
+  var SINO_DIGITS = ['', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구'];
+  var SINO_UNITS = ['', '십', '백', '천'];
+  function toSinoKorean(n) {
+    n = Math.floor(Number(n));
+    if (!(n > 0) || n >= 10000) return String(n);
+    var s = String(n);
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var digit = Number(s[i]);
+      var unit = SINO_UNITS[s.length - 1 - i];
+      if (digit === 0) continue;
+      // 십/백/천 앞의 '일'은 읽지 않음 (일십 X -> 십)
+      out += (digit === 1 && unit ? '' : SINO_DIGITS[digit]) + unit;
+    }
+    return out;
+  }
+
   var api = {
     SERIAL_RULES: SERIAL_RULES,
     restoreHangulKeys: restoreHangulKeys,
-    parseSerialLine: parseSerialLine
+    parseSerialLine: parseSerialLine,
+    dedupKey: dedupKey,
+    toSinoKorean: toSinoKorean
   };
 
   if (typeof module !== 'undefined' && module.exports) {
