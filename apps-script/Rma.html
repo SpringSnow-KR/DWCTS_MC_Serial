@@ -385,20 +385,24 @@
     writeClip(lines.join('\n'), '수량 표를 복사했습니다.');
   }
 
-  // 도우미용 복사: 시트 순번 순서 그대로, 한 줄에
+  // 도우미용 복사 4가지: DRAM_CT / SSD_CT / DRAM_MT / SSD_MT
+  //  DRAM = 메모리, SSD = 스토리지, CT = 크루셜, MT = 마이크론
+  // 시트 순번 순서 그대로, 한 줄에
   //   확정제품명 \t 시리얼 \t Created on \t Sales order \t SO Item No \t Delivery
   //  - 메모리 시리얼은 S 뺀 값. 값이 없는 칸은 빈칸으로 두고 탭은 그대로 유지
-  //  - 상태(일치/불일치/수동/조회불가/미조회) 상관없이 전부 복사 (필터와도 무관)
-  function copyHelper() {
-    if (!st.rows.length) return;
+  //  - 상태(일치/불일치/수동/조회불가/미조회) 상관없이 그 묶음 전부 복사 (보기 필터와도 무관)
+  function copyHelper(type, brand) {
+    var label = (type === 'type1' ? 'DRAM' : 'SSD') + '_' + (brand === 'micron' ? 'MT' : 'CT');
+    var rows = st.rows.filter(function (r) { return r.type === type && r.brand === brand; });
+    if (!rows.length) { A.showToast('도우미용(' + label + ') 복사할 건이 없습니다.', true); return; }
     var blank = 0;
-    var lines = st.rows.map(function (r) {
+    var lines = rows.map(function (r) {
       var serial = r.type === 'type1' ? (r.serialWithoutS || r.serial.replace(/^S/, '')) : r.serial;
       var s = r.sap || {};
       if (!r.cur.confirmed) blank++;
       return [r.cur.confirmed, serial, s.created || '', s.order || '', s.item || '', s.delivery || ''].join('\t');
     });
-    writeClip(lines.join('\n'), '도우미용 ' + st.rows.length + '건 복사' + (blank ? ' (제품명 빈 ' + blank + '건 포함)' : ''), !!blank);
+    writeClip(lines.join('\n'), '도우미용(' + label + ') ' + rows.length + '건 복사' + (blank ? ' (제품명 빈 ' + blank + '건 포함)' : ''), !!blank);
   }
 
   // ------------------------------------------------------------
@@ -450,7 +454,9 @@
     filterSel.addEventListener('change', render);
     saveBtn.addEventListener('click', save);
     copyBtn.addEventListener('click', copySummary);
-    el('rmaHelperBtn').addEventListener('click', copyHelper);
+    Array.prototype.forEach.call(document.querySelectorAll('.helper-btn'), function (btn) {
+      btn.addEventListener('click', function () { copyHelper(btn.dataset.type, btn.dataset.brand); });
+    });
   }
   init();
 })();
