@@ -23,9 +23,10 @@ var SPREADSHEET_ID = '';
 var SCAN_HEADERS = ['저장일시', '순번', '유형', '시리얼', 'S제외', '모델명', '규격', '경고', '원본'];
 // 10~12열: 브랜드(스캔 시 기록) + RMA 조회 탭이 채우는 값. 예전 시트엔 처음 쓸 때 자동으로 만듭니다.
 // 13~16열: SAP에서 가져온 값 ("도우미용 복사"에 쓰임)
-var EXTRA_HEADERS = ['브랜드', '확정제품명', '조회상태', 'Created on', 'Sales order', 'SO Item No', 'Delivery'];
+// 17~18열: 2K 세트 제품(CT2K/CP2K)의 세트 번호(시트 안에서 유일)와 세트 안 순서(1, 2). 단품은 빈칸
+var EXTRA_HEADERS = ['브랜드', '확정제품명', '조회상태', 'Created on', 'Sales order', 'SO Item No', 'Delivery', '2K세트', '세트순서'];
 var ALL_HEADERS = SCAN_HEADERS.concat(EXTRA_HEADERS);
-var COL = { type: 3, serial: 4, brand: 10, confirmed: 11, status: 12, sap: 13 }; // 1부터 시작하는 열 번호
+var COL = { type: 3, serial: 4, brand: 10, confirmed: 11, status: 12, sap: 13, kitSet: 17, kitPos: 18 }; // 1부터 시작하는 열 번호
 var BRAND_LABEL = { crucial: '크루셜', micron: '마이크론' };
 var LOOKUP_STATUS = ['일치', '불일치', '조회됨', '조회불가', '미조회', '수동'];
 
@@ -157,7 +158,8 @@ function getSheetKeys(name) {
 
 /**
  * 스캔 결과 저장
- * items: [{ type:'type1'|'type2', brand:'crucial'|'micron', serial, serialWithoutS, model, desc, warnings:[], raw }]
+ * items: [{ type:'type1'|'type2', brand:'crucial'|'micron', serial, serialWithoutS, model, desc, warnings:[], raw,
+ *            kit: null | { no, pos:1|2 } }]   (kit.no 는 이번 요청 안에서 같은 세트끼리 같은 번호)
  *  - type1(메모리)의 serial 은 S 포함 값
  * 반환: { savedKeys:[], skippedKeys:[], total }
  */
@@ -175,6 +177,14 @@ function saveScans(name, items) {
 
     var stamp = nowStr_();
     var startNo = Math.max(0, sheet.getLastRow() - 1);
+    // 2K 세트 번호: 시트에 이미 있는 가장 큰 번호 다음부터, 요청 안의 세트마다 하나씩
+    var kitBase = 0, kitMap = {};
+    if (sheet.getLastRow() >= 2) {
+      sheet.getRange(2, COL.kitSet, sheet.getLastRow() - 1, 1).getValues().forEach(function (r) {
+        var n = parseInt(r[0], 10);
+        if (n > kitBase) kitBase = n;
+      });
+    }
     var rows = [], savedKeys = [], skippedKeys = [];
 
     items.forEach(function (it) {
@@ -185,6 +195,12 @@ function saveScans(name, items) {
       if (existing[key]) { skippedKeys.push(key); return; }
       existing[key] = true;
       savedKeys.push(key);
+      var kitSet = '', kitPos = '';
+      if (it.kit && it.kit.no && (it.kit.pos === 1 || it.kit.pos === 2)) {
+        if (!kitMap[it.kit.no]) kitMap[it.kit.no] = ++kitBase;
+        kitSet = String(kitMap[it.kit.no]);
+        kitPos = String(it.kit.pos);
+      }
       rows.push([
         stamp,
         String(startNo + rows.length + 1),
@@ -196,7 +212,8 @@ function saveScans(name, items) {
         safeText_((it.warnings || []).join(' / ')),
         safeText_(it.raw),
         BRAND_LABEL[it.brand] || '',
-        '', '', '', '', '', '' // 확정제품명, 조회상태, SAP 4개 값 (RMA 조회 탭에서 채움)
+        '', '', '', '', '', '', // 확정제품명, 조회상태, SAP 4개 값 (RMA 조회 탭에서 채움)
+        kitSet, kitPos
       ]);
     });
 
@@ -218,7 +235,8 @@ function saveScans(name, items) {
 /**
  * 시트의 스캔 행 전부 (RMA 조회 화면용)
  * 반환: { name, rows:[{ row, no, type, serial, serialWithoutS, model, raw, brand, confirmed, status,
- *                         sap:{ created, order, item, delivery } }] }
+ *                         sap:{ created, order, item, delivery }, kit:{ set, pos } }] }
+ *  - kit.set 이 있으면 2K 세트 제품 (같은 set 번호 2행이 한 세트)
  *  - row = 시트의 행 번호 (저장할 때 이 행을 찾아 씁니다)
  *  - brand = 'crucial' | 'micron' | '' (예전 시트는 빈칸 -> 화면이 원본(raw)으로 판별)
  */
@@ -252,7 +270,8 @@ function getLookupRows(name) {
             order: String(r[COL.sap]).trim(),
             item: String(r[COL.sap + 1]).trim(),
             delivery: String(r[COL.sap + 2]).trim()
-          }
+          },
+          kit: { set: String(r[COL.kitSet - 1]).trim(), pos: String(r[COL.kitPos - 1]).trim() }
         });
       });
     }
@@ -283,7 +302,7 @@ function saveLookup(name, updates) {
 
     var n = last - 1;
     var serials = sheet.getRange(2, COL.serial, n, 1).getValues();
-    var range = sheet.getRange(2, COL.brand, n, EXTRA_HEADERS.length); // 브랜드 ~ Delivery
+    var range = sheet.getRange(2, COL.brand, n, EXTRA_HEADERS.length); // 브랜드 ~ 세트순서 (세트 열은 읽기만, 그대로 되돌려 씀)
     var vals = range.getValues();
     var saved = 0, skipped = 0;
 

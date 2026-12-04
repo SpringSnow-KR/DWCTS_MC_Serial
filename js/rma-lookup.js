@@ -116,6 +116,24 @@
     return { confirmed: f.model, status: st, info: info };
   }
 
+  // 2K 세트 제품명: SAP이 CT16G..., CP16G... 처럼 2K 없이 줘도 세트로 찍었으면 CT2K16G..., CP2K16G... 로 확정
+  //  (CT/CP 바로 뒤에 2K 삽입. 이미 2K가 있으면 그대로)
+  function to2K(model) {
+    var m = String(model || '').trim();
+    if (!m) return m;
+    return /^(CT|CP)2K/i.test(m) ? m : m.replace(/^(CT|CP)/i, function (p) { return p + '2K'; });
+  }
+
+  // 2K 세트(시리얼 2개)의 제품명 점검: a, b = 두 시리얼의 확정 제품명 ('' = 없음)
+  //  -> { a, b, warn }  한쪽만 있으면 없는 쪽을 같은 이름으로 채우고 경고, 서로 다르면 그대로 두고 경고
+  function kitCheck(a, b) {
+    a = a || ''; b = b || '';
+    if (!a && !b) return { a: a, b: b, warn: '' };
+    if (!a) return { a: b, b: b, warn: '한쪽 시리얼만 조회됨' };
+    if (!b) return { a: a, b: a, warn: '한쪽 시리얼만 조회됨' };
+    return { a: a, b: b, warn: to2K(a).toUpperCase() === to2K(b).toUpperCase() ? '' : '세트 두 시리얼의 제품명이 다름' };
+  }
+
   // 집계: 확정제품명(없으면 '(미확정)')별 개수, 브랜드별 합계
   //  rows: [{ brand, confirmed }]
   function summarize(rows) {
@@ -137,7 +155,7 @@
     return { list: list, byBrand: byBrand, unresolved: unresolved, total: rows.length };
   }
 
-  var api = { parseSapMatrix: parseSapMatrix, findModel: findModel, locate: locate, sameModel: sameModel, lookupRow: lookupRow, summarize: summarize };
+  var api = { parseSapMatrix: parseSapMatrix, findModel: findModel, locate: locate, sameModel: sameModel, lookupRow: lookupRow, summarize: summarize, to2K: to2K, kitCheck: kitCheck };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

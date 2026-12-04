@@ -44,13 +44,21 @@
       <div class="serial-toolbar">
         <button type="button" id="copyAllBtn" class="copy-all-btn">전체 복사</button>
         <button type="button" id="clearResultsBtn" class="clear-btn">전체 지우기</button>
+        <label class="sound-switch" title="켜면 크루셜 메모리를 연속 2번 찍을 때마다 1세트(2K 제품: CT2K/CP2K)로 묶음">
+          <span class="mode-label">2K 세트 모드</span>
+          <span class="switch">
+            <input type="checkbox" id="kitToggle">
+            <span class="slider"></span>
+          </span>
+        </label>
         <div class="type-copy" title="고른 종류의 시리얼만 복사 (기본/RMA 모드, S 제외값 설정 그대로 적용)">
           <button type="button" class="type-copy-btn" data-type="type1" data-brand="crucial">DRAM_CT 복사 (<b>0</b>)</button>
           <button type="button" class="type-copy-btn" data-type="type2" data-brand="crucial">SSD_CT 복사 (<b>0</b>)</button>
           <button type="button" class="type-copy-btn" data-type="type1" data-brand="micron">DRAM_MT 복사 (<b>0</b>)</button>
           <button type="button" class="type-copy-btn" data-type="type2" data-brand="micron">SSD_MT 복사 (<b>0</b>)</button>
+          <button type="button" class="type-copy-btn kit" data-type="type1" data-brand="crucial" data-kit="1">DRAM_CT_2K 복사 (<b>0</b>세트)</button>
         </div>
-        <span class="count-label">정상 <b id="countLabel">0</b>건 (<span class="brand-count crucial">크루셜 <b id="crucialCountLabel">0</b></span> · <span class="brand-count micron">마이크론 <b id="micronCountLabel">0</b></span>) · 중복 <b id="dupCountLabel" class="dup-count">0</b>건 · 실패 <b id="failCountLabel">0</b>건</span>
+        <span class="count-label">정상 <b id="countLabel">0</b>건 (<span class="brand-count crucial">크루셜 <b id="crucialCountLabel">0</b></span> · <span class="brand-count micron">마이크론 <b id="micronCountLabel">0</b></span>) · 2K 세트 <b id="kitCountLabel">0</b> · 중복 <b id="dupCountLabel" class="dup-count">0</b>건 · 실패 <b id="failCountLabel">0</b>건</span>
         <label class="sound-switch" title="찍힐 때마다 순번을 소리로 읽어줌 (중복이면 '중복')">
           <span class="mode-label">소리</span>
           <span class="switch">
@@ -126,6 +134,7 @@
         <button type="button" class="copy-all-btn helper-btn" data-type="type2" data-brand="crucial">도우미용 복사(SSD_CT)</button>
         <button type="button" class="copy-all-btn helper-btn" data-type="type1" data-brand="micron">도우미용 복사(DRAM_MT)</button>
         <button type="button" class="copy-all-btn helper-btn" data-type="type2" data-brand="micron">도우미용 복사(SSD_MT)</button>
+        <button type="button" class="copy-all-btn helper-btn" data-type="type1" data-brand="crucial" data-kit="1">도우미용 복사(DRAM_CT_2K)</button>
         <button type="button" id="rmaSaveBtn" class="save-btn" disabled>조회결과 시트에 저장 (0건)</button>
         <label class="rma-filter">보기
           <select id="rmaFilter">

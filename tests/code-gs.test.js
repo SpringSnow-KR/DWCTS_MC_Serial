@@ -84,7 +84,7 @@ let lk = G.getLookupRows('2026-12-04 1차');
 assert.strictEqual(lk.rows.length, 4);
 assert.deepStrictEqual(lk.rows[0], { row: 2, no: '1', type: 'type1', serial: 'S802C0F23033DC184DF', serialWithoutS: '802C0F23033DC184DF',
   model: 'MTC40F2046S1RC48BA1', raw: lk.rows[0].raw, brand: 'micron', confirmed: '', status: '',
-  sap: { created: '', order: '', item: '', delivery: '' } });
+  sap: { created: '', order: '', item: '', delivery: '' }, kit: { set: '', pos: '' } });
 assert.strictEqual(lk.rows[1].type, 'type2');
 let sv = G.saveLookup('2026-12-04 1차', [
   { row: 2, serial: 'S802C0F23033DC184DF', brand: 'micron', confirmed: 'MTC40F2046S1RC48BA1', status: '일치',
@@ -125,5 +125,25 @@ assert.deepStrictEqual(old.getRange(1, 10, 1, 3).getValues()[0], ['브랜드', '
 G.saveLookup('옛날 시트', [{ row: 2, serial: '240847640070', brand: 'crucial', confirmed: 'CT500', status: '조회됨' }]);
 assert.deepStrictEqual(old.getRange(2, 10, 1, 3).getValues()[0], ['크루셜', 'CT500', '조회됨']);
 console.log('PASS 예전 시트 호환');
+
+// 10) 2K 세트: 세트 번호는 시트 안에서 이어서 매김, 단품은 빈칸
+G.createScanSheet('2K시트');
+const kit = (line, no, pos) => ({ ...item(line), kit: { no, pos } });
+let kr = G.saveScans('2K시트', [
+  kit('S802C1A2543EBD5BE88', 1, 1), kit('S802C1A2547EBE407DE', 1, 2),
+  item('S802C1A2517EB541460'),                                     // 단품
+  kit('S802C1A2507EB2921F5', 2, 1), kit('S802C1A2550EBECD3CE', 2, 2)]);
+assert.strictEqual(kr.savedKeys.length, 5);
+let kl = G.getLookupRows('2K시트').rows;
+assert.deepStrictEqual(kl.map(r => r.kit), [{ set: '1', pos: '1' }, { set: '1', pos: '2' }, { set: '', pos: '' }, { set: '2', pos: '1' }, { set: '2', pos: '2' }]);
+// 두 번째 저장: 클라이언트 번호가 1부터 다시 시작해도 시트 번호는 이어서 3
+G.saveScans('2K시트', [kit('S802C172321E80EB74C', 1, 1), kit('S802C1A2518EB5AA23C', 1, 2)]);
+kl = G.getLookupRows('2K시트').rows;
+assert.deepStrictEqual(kl.slice(5).map(r => r.kit), [{ set: '3', pos: '1' }, { set: '3', pos: '2' }]);
+// 조회 결과 저장이 세트 열을 건드리지 않음
+G.saveLookup('2K시트', [{ row: 2, serial: 'S802C1A2543EBD5BE88', brand: 'crucial', confirmed: 'CP2K16G56C46U5', status: '조회됨' }]);
+kl = G.getLookupRows('2K시트').rows;
+assert.deepStrictEqual([kl[0].kit, kl[0].confirmed], [{ set: '1', pos: '1' }, 'CP2K16G56C46U5']);
+console.log('PASS 2K 세트 저장');
 
 console.log('\nCode.gs 모두 통과');

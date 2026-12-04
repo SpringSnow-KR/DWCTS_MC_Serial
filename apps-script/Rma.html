@@ -118,6 +118,24 @@
     return { confirmed: f.model, status: st, info: info };
   }
 
+  // 2K 세트 제품명: SAP이 CT16G..., CP16G... 처럼 2K 없이 줘도 세트로 찍었으면 CT2K16G..., CP2K16G... 로 확정
+  //  (CT/CP 바로 뒤에 2K 삽입. 이미 2K가 있으면 그대로)
+  function to2K(model) {
+    var m = String(model || '').trim();
+    if (!m) return m;
+    return /^(CT|CP)2K/i.test(m) ? m : m.replace(/^(CT|CP)/i, function (p) { return p + '2K'; });
+  }
+
+  // 2K 세트(시리얼 2개)의 제품명 점검: a, b = 두 시리얼의 확정 제품명 ('' = 없음)
+  //  -> { a, b, warn }  한쪽만 있으면 없는 쪽을 같은 이름으로 채우고 경고, 서로 다르면 그대로 두고 경고
+  function kitCheck(a, b) {
+    a = a || ''; b = b || '';
+    if (!a && !b) return { a: a, b: b, warn: '' };
+    if (!a) return { a: b, b: b, warn: '한쪽 시리얼만 조회됨' };
+    if (!b) return { a: a, b: a, warn: '한쪽 시리얼만 조회됨' };
+    return { a: a, b: b, warn: to2K(a).toUpperCase() === to2K(b).toUpperCase() ? '' : '세트 두 시리얼의 제품명이 다름' };
+  }
+
   // 집계: 확정제품명(없으면 '(미확정)')별 개수, 브랜드별 합계
   //  rows: [{ brand, confirmed }]
   function summarize(rows) {
@@ -139,7 +157,7 @@
     return { list: list, byBrand: byBrand, unresolved: unresolved, total: rows.length };
   }
 
-  var api = { parseSapMatrix: parseSapMatrix, findModel: findModel, locate: locate, sameModel: sameModel, lookupRow: lookupRow, summarize: summarize };
+  var api = { parseSapMatrix: parseSapMatrix, findModel: findModel, locate: locate, sameModel: sameModel, lookupRow: lookupRow, summarize: summarize, to2K: to2K, kitCheck: kitCheck };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
@@ -215,12 +233,16 @@
           orig: { confirmed: r.confirmed, status: r.status },
           cur: { confirmed: r.confirmed, status: r.status },
           sap: r.sap,                 // 화면에 있는 SAP 값 (Created on 등)
-          origSap: JSON.stringify(r.sap)
+          origSap: JSON.stringify(r.sap),
+          kit: r.kit && r.kit.set ? { set: r.kit.set, pos: Number(r.kit.pos) || 0 } : null, // 2K 세트 (같은 set 2행이 한 세트)
+          mate: null, kitWarn: ''
         };
         refreshBrand(row);
         return row;
       });
       st.loaded = true;
+      linkKits();
+      reconcileKits();
       if (st.sap) applySap(); // 이미 SAP 파일을 올려둔 상태면 새 시트에도 바로 적용
       setInfo("'" + name + "' 시트 " + st.rows.length + '건' + (st.sap ? '' : ' - SAP 조회 엑셀을 올리면 제품명을 찾아줍니다.'));
       render();
@@ -264,15 +286,42 @@
     r.brand = SP.brandFromModel(r.cur.confirmed) || SP.brandFromModel(r.model) || r.formBrand;
   }
 
+  // ---- 2K 세트: 같은 세트 번호의 두 행을 서로 짝(mate)으로 연결 ----
+  function linkKits() {
+    var bySet = {};
+    st.rows.forEach(function (r) { r.mate = null; if (r.kit) (bySet[r.kit.set] = bySet[r.kit.set] || []).push(r); });
+    Object.keys(bySet).forEach(function (k) {
+      var g = bySet[k];
+      if (g.length === 2) { g[0].mate = g[1]; g[1].mate = g[0]; }
+    });
+  }
+  // 세트의 두 제품명 점검: 한쪽만 있으면 같은 이름으로 채우고 경고, 서로 다르면 경고만
+  //  (이름만 채우고 상태는 그대로 둠: SAP 값이 없는 쪽은 계속 조회불가/미조회로 보임)
+  function reconcileKits() {
+    st.rows.forEach(function (r) {
+      if (!r.kit || !r.mate || r.kit.pos === 2 && r.mate.kit.pos === 1) return; // 세트당 한 번만
+      var c = RL.kitCheck(r.cur.confirmed, r.mate.cur.confirmed);
+      r.cur = { confirmed: c.a, status: r.cur.status };
+      r.mate.cur = { confirmed: c.b, status: r.mate.cur.status };
+      r.kitWarn = r.mate.kitWarn = c.warn;
+      refreshBrand(r); refreshBrand(r.mate);
+    });
+  }
+  // 세트의 2번째 행(짝이 있는 경우)은 수량·복사에서 세트 1건으로만 침
+  function isKitSecond(r) { return !!(r.kit && r.mate && r.kit.pos === 2); }
+
   // 모든 행에 SAP 매칭 적용. SAP에서 못 찾았는데 이미 확정값이 있으면 그 값 유지 (다른 달 파일을 올려도 안 지워짐)
   function applySap() {
     st.rows.forEach(function (r) {
       var res = RL.lookupRow(st.sap.map, { type: r.type, serial: r.serial, serialWithoutS: r.serialWithoutS, model: r.model, confirmed: r.cur.confirmed, status: r.cur.status }, st.sap.info);
       if ((res.status === '미조회' || res.status === '조회불가') && r.cur.confirmed) return;
-      r.cur = { confirmed: res.confirmed, status: res.status };
+      // 2K 세트로 찍은 건: SAP이 2K 없이 줘도 CT2K / CP2K 제품으로 확정
+      var confirmed = r.kit && res.confirmed ? RL.to2K(res.confirmed) : res.confirmed;
+      r.cur = { confirmed: confirmed, status: res.status };
       if (res.info) r.sap = res.info; // SAP에서 못 찾으면 시트에 있던 값 유지
       refreshBrand(r);
     });
+    reconcileKits();
   }
 
   // ------------------------------------------------------------
@@ -305,11 +354,14 @@
   }
 
   function renderSummary() {
-    var sum = RL.summarize(st.rows.map(function (r) { return { brand: r.brand, confirmed: r.cur.confirmed }; }));
+    // 2K 세트는 수량 1 (두 번째 시리얼 행은 세지 않음)
+    var counted = st.rows.filter(function (r) { return !isKitSecond(r); });
+    var kitSets = counted.filter(function (r) { return r.kit && r.mate; }).length;
+    var sum = RL.summarize(counted.map(function (r) { return { brand: r.brand, confirmed: r.cur.confirmed }; }));
     var checks = st.rows.filter(function (r) { return r.cur.status === '불일치'; }).length;
     var blocked = st.rows.filter(function (r) { return r.cur.status === '조회불가'; }).length;
     el('rmaTotals').innerHTML =
-      '전체 <b>' + sum.total + '</b>건 · 크루셜 <b>' + sum.byBrand.crucial + '</b> · 마이크론 <b>' + sum.byBrand.micron + '</b>' +
+      '전체 <b>' + sum.total + '</b>건' + (kitSets ? ' (2K 세트 ' + kitSets + '개 포함, 세트 1개 = 1건)' : '') + ' · 크루셜 <b>' + sum.byBrand.crucial + '</b> · 마이크론 <b>' + sum.byBrand.micron + '</b>' +
       (sum.unresolved ? ' · <span class="warn">제품명 미확정 <b>' + sum.unresolved + '</b>건</span>' : ' · 모두 확정') +
       (blocked ? ' · <span class="warn">조회불가 ' + blocked + '건 (SAP에 시리얼만 있음)</span>' : '') +
       (checks ? ' · <span class="warn">불일치 확인 ' + checks + '건</span>' : '');
@@ -334,7 +386,8 @@
     tr.innerHTML =
       '<td class="muted">' + esc(r.no) + '</td>' +
       '<td><span class="tag brand brand-' + r.brand + '">' + (r.brand === 'micron' ? '마이크론' : '크루셜') + '</span></td>' +
-      '<td><span class="tag ' + r.type + '">' + (r.type === 'type1' ? '메모리' : '스토리지') + '</span></td>' +
+      '<td><span class="tag ' + r.type + '">' + (r.type === 'type1' ? '메모리' : '스토리지') + '</span>' +
+        (r.kit ? '<span class="tag kit">2K 세트' + esc(r.kit.set) + ' ' + (r.kit.pos || '') + '/2</span>' : '') + '</td>' +
       '<td>' + esc(r.serial) + '</td>' +
       '<td>' + (r.model ? esc(r.model) : '<span class="muted">-</span>') + '</td>' +
       '<td></td><td></td>';
@@ -347,12 +400,16 @@
     input.setAttribute('autocomplete', 'off');
     var badge = document.createElement('span');
 
+    var warn = document.createElement('span');
+    warn.className = 'kit-warn';
     function paintStatus() {
       var s = r.cur.status || '미조회';
       tr.className = 'st-' + s;
       badge.className = 'st-badge st-' + s;
       badge.textContent = s;
+      warn.textContent = r.kitWarn ? '⚠ ' + r.kitWarn : '';
     }
+    r.ui = { input: input, paint: paintStatus, tr: tr };
     paintStatus();
     input.addEventListener('input', function () {
       var v = input.value.trim();
@@ -362,11 +419,21 @@
       r.cur = { confirmed: v, status: noSap ? (r.cur.status || '미조회') : (v ? '수동' : '미조회') };
       refreshBrand(r);
       tr.children[1].innerHTML = '<span class="tag brand brand-' + r.brand + '">' + (r.brand === 'micron' ? '마이크론' : '크루셜') + '</span>';
+      // 2K 세트는 두 시리얼이 같은 제품이므로 짝에게도 같은 이름을 넣음
+      if (r.kit && r.mate) {
+        var m = r.mate;
+        var mNoSap = m.cur.status === '조회불가' || m.cur.status === '미조회' || !m.cur.status;
+        m.cur = { confirmed: v, status: mNoSap ? (m.cur.status || '미조회') : (v ? '수동' : '미조회') };
+        refreshBrand(m);
+        r.kitWarn = m.kitWarn = RL.kitCheck(r.cur.confirmed, m.cur.confirmed).warn;
+        if (m.ui) { m.ui.input.value = v; m.ui.paint(); var mt = m.ui.tr.children[1]; if (mt) mt.innerHTML = '<span class="tag brand brand-' + m.brand + '">' + (m.brand === 'micron' ? '마이크론' : '크루셜') + '</span>'; }
+      }
       paintStatus();
       renderSummary(); // 입력칸은 다시 그리지 않음 (커서 유지)
     });
     tr.children[5].appendChild(input);
     tr.children[6].appendChild(badge);
+    tr.children[6].appendChild(warn);
     return tr;
   }
 
@@ -402,9 +469,12 @@
   //  - DRAM(메모리)은 확정제품명 \t 시리얼 두 칸만 (SAP 값 없음)
   //  - 메모리 시리얼은 S 뺀 값. 값이 없는 칸은 빈칸으로 두고 탭은 그대로 유지
   //  - 상태(일치/불일치/수동/조회불가/미조회) 상관없이 그 묶음 전부 복사 (보기 필터와도 무관)
-  function copyHelper(type, brand) {
-    var label = (type === 'type1' ? 'DRAM' : 'SSD') + '_' + (brand === 'micron' ? 'MT' : 'CT');
-    var rows = st.rows.filter(function (r) { return r.type === type && r.brand === brand; });
+  //  DRAM_CT_2K(별도 버튼): 2K 세트 제품만, 세트당 한 줄 `확정제품명 \t 시리얼1` (시리얼1 = 세트의 첫 번째 시리얼, S 제외)
+  //  DRAM_CT 는 2K 세트가 아닌 건만
+  function copyHelper(type, brand, kit) {
+    var label = (type === 'type1' ? 'DRAM' : 'SSD') + '_' + (brand === 'micron' ? 'MT' : 'CT') + (kit ? '_2K' : '');
+    var rows = st.rows.filter(function (r) { return r.type === type && r.brand === brand && !!r.kit === !!kit; });
+    if (kit) rows = rows.filter(function (r) { return !isKitSecond(r); }); // 세트당 첫 번째 시리얼 행만
     if (!rows.length) { A.showToast('도우미용(' + label + ') 복사할 건이 없습니다.', true); return; }
     var blank = 0;
     var lines = rows.map(function (r) {
@@ -468,7 +538,7 @@
     saveBtn.addEventListener('click', save);
     copyBtn.addEventListener('click', copySummary);
     Array.prototype.forEach.call(document.querySelectorAll('.helper-btn'), function (btn) {
-      btn.addEventListener('click', function () { copyHelper(btn.dataset.type, btn.dataset.brand); });
+      btn.addEventListener('click', function () { copyHelper(btn.dataset.type, btn.dataset.brand, btn.dataset.kit === '1'); });
     });
   }
   init();

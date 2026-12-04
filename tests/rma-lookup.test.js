@@ -111,3 +111,18 @@ assert.deepStrictEqual([x.confirmed, x.status], ['', '조회불가']);          
 assert.strictEqual(R.lookupRow(both.map, mr(9), both.info).status, '미조회');                        // 아예 없음
 console.log('PASS SAP 부가정보 / 조회불가 / S 유무 두 줄');
 console.log('\nrma-lookup 모두 통과');
+
+// ---- 2K 세트 ----
+assert.strictEqual(R.to2K('CP16G56C46U5'), 'CP2K16G56C46U5');
+assert.strictEqual(R.to2K('CT16G56C46U5T'), 'CT2K16G56C46U5T');
+assert.strictEqual(R.to2K('CP2K16G56C46U5'), 'CP2K16G56C46U5'); // 이미 2K면 그대로
+assert.strictEqual(R.to2K('ct2k16g'), 'ct2k16g');
+assert.strictEqual(R.to2K(''), '');
+assert.deepStrictEqual(R.kitCheck('CP2K16G', 'CP2K16G'), { a: 'CP2K16G', b: 'CP2K16G', warn: '' });
+assert.strictEqual(R.kitCheck('CP16G', 'CP2K16G').warn, '');                       // 2K 유무만 다르면 같은 제품
+assert.deepStrictEqual(R.kitCheck('CP2K16G', ''), { a: 'CP2K16G', b: 'CP2K16G', warn: '한쪽 시리얼만 조회됨' });
+assert.deepStrictEqual(R.kitCheck('', 'CP2K16G'), { a: 'CP2K16G', b: 'CP2K16G', warn: '한쪽 시리얼만 조회됨' });
+assert.strictEqual(R.kitCheck('CP2K16G', 'CP2K32G').warn, '세트 두 시리얼의 제품명이 다름');
+assert.deepStrictEqual(R.kitCheck('', ''), { a: '', b: '', warn: '' });
+console.log('PASS 2K 세트 규칙');
+console.log('\nrma-lookup(2K) 통과');

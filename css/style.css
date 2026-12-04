@@ -285,6 +285,13 @@ button.save-btn:disabled { background: var(--color-btn-bg); border-color: var(--
 button.type-copy-btn { border-color: var(--color-accent2); color: var(--color-accent2); font-size: 13px; }
 button.type-copy-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
+/* ---------- 2K 세트 ---------- */
+.tag.kit { background: rgba(79,140,255,0.22); color: #9dbcff; margin-left: 4px; }
+.tag.kit.pending { background: rgba(245,196,81,0.2); color: var(--color-warn); }
+tbody tr.kit-row td:first-child { box-shadow: inset 3px 0 0 var(--color-primary); }
+tbody tr.kit-pending td:first-child { box-shadow: inset 3px 0 0 var(--color-warn); }
+.kit-warn { color: var(--color-warn); font-size: 11px; font-weight: 700; white-space: nowrap; display: block; }
+
 /* ---------- 탭 / 브랜드 ---------- */
 .tab-bar {
   display: flex; gap: 4px; padding: 8px 16px 0;
