@@ -382,8 +382,15 @@
 
     // 모델명
     var modelTd = document.createElement('td');
-    if (parsed.type === 'type2' && parsed.model) {
+    if (parsed.type !== 'unknown' && parsed.model) {
       modelTd.appendChild(buildSerialRow('모델명', parsed.model));
+      if (parsed.desc) {
+        var desc = document.createElement('div');
+        desc.className = 'desc';
+        desc.title = parsed.desc;
+        desc.textContent = parsed.desc;
+        modelTd.appendChild(desc);
+      }
     } else {
       modelTd.textContent = '-';
       modelTd.className = 'muted';
@@ -487,7 +494,7 @@
   }
 
   // 전체 복사: 중복·미확인 제외, 찍은 순서대로. 엑셀 한 열에 붙도록 줄 단위.
-  // RMA 모드: 스토리지 = 모델명(A열)\t시리얼(B열), 메모리 = (빈 A열)\t시리얼
+  // RMA 모드: 모델명(A열)\t시리얼(B열). 모델명을 모르면 A열은 빈칸
   function copyAllResults() {
     var view = computeView();
     var valid = view.rows.filter(function (v) { return v.num; });
@@ -497,7 +504,7 @@
       var r = v.entry.parsed;
       if (r.type === 'type1') {
         var values = includeWithoutS ? [r.serialWithS, r.serialWithoutS] : [r.serialWithS];
-        return isRma ? values.map(function (x) { return '\t' + x; }) : values;
+        return isRma ? values.map(function (x) { return (r.model || '') + '\t' + x; }) : values;
       }
       return [isRma ? ((r.model || '') + '\t' + r.serial) : r.serial];
     });

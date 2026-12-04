@@ -39,8 +39,25 @@
     return out;
   }
 
+  // "키:값" 이 구분자 없이 붙어 있어도 나눠 읽기. 알려진 키만 인식합니다.
+  // (MPN을 PN보다 먼저 둬야 MPN이 PN으로 잘못 잘리지 않음)
+  // 값은 영문/숫자/- 만 취하고, 다음 키가 시작되는 곳에서 끊습니다.
+  var QR_KEYS = /(MPN|PSID|SN|PN)\s*:\s*/gi;
+  function readKeyValues(line) {
+    var hits = [], m;
+    QR_KEYS.lastIndex = 0;
+    while ((m = QR_KEYS.exec(line))) hits.push({ key: m[1].toUpperCase(), start: m.index, valueStart: m.index + m[0].length });
+    var out = {};
+    hits.forEach(function (h, i) {
+      var end = i + 1 < hits.length ? hits[i + 1].start : line.length;
+      var v = line.slice(h.valueStart, end).match(/^[A-Za-z0-9\-]+/);
+      if (v && !out[h.key]) out[h.key] = v[0];
+    });
+    return out;
+  }
+
   // 스캔 한 줄 -> { type, raw, ..., warnings: [] } / 빈 줄이면 null
-  //  type1(메모리)  : serialWithS, serialWithoutS
+  //  type1(메모리)  : serialWithS, serialWithoutS, model, desc
   //  type2(스토리지): serial, model
   //  unknown        : 인식 실패
   function parseSerialLine(rawLine) {
@@ -62,27 +79,43 @@
       };
     }
 
-    // 형식 B: SN: 포함 다중 정보 QR -> SN: 뒤 영숫자만, 모델은 PN:/MPN:
+    // 형식 B: 괄호 라벨 메모리 QR (마이크론 DIMM 등)
+    //  (L)64GB 2RX4 PC5-4800B-RA0-1010-XT(S)802C0F23033DC184DF(P)MTC40F2046S1RC48BA1(c)IGCC
+    //  (S) = 시리얼(S 없이 기록됨 -> 앞에 S를 붙여 S802... 형식과 통일), (P) = 모델명, (L) = 규격 설명
     if (!result) {
-      var snMatch = line.match(/\bSN\s*:\s*([A-Za-z0-9]+)/i);
-      if (snMatch) {
-        var pnMatch = line.match(/\bM?PN\s*:\s*([A-Za-z0-9\-]+)/i);
+      var bracketSerial = line.match(/\(S\)\s*([A-Za-z0-9]+)/i);
+      if (bracketSerial) {
+        var bs = bracketSerial[1].toUpperCase().replace(/^S(?=802)/, ''); // 혹시 S가 붙어 와도 중복으로 안 붙게
+        var bracketModel = line.match(/\(P\)\s*([A-Za-z0-9\-]+)/i);
+        var bracketDesc = line.match(/\(L\)\s*([^()]+)/i);
         result = {
-          type: 'type2',
+          type: 'type1',
           raw: line,
-          serial: snMatch[1].toUpperCase(),
-          model: pnMatch ? pnMatch[1].toUpperCase() : null
+          serialWithS: 'S' + bs,
+          serialWithoutS: bs,
+          model: bracketModel ? bracketModel[1].toUpperCase() : null,
+          desc: bracketDesc ? bracketDesc[1].trim() : null
         };
       }
     }
 
-    // 형식 C: S802로 시작하는 메모리 시리얼
-    if (!result && /^S802/i.test(line)) {
-      var mem = line.replace(/\s+/g, '').toUpperCase();
-      result = { type: 'type1', raw: line, serialWithS: mem, serialWithoutS: mem.slice(1) };
+    // 형식 C: SN: 포함 다중 정보 QR (구분자가 없어도 됨)
+    //  PN:CT500P3;SN:2117E5A1B2C3
+    //  SN:240446F1DF32MPN:MTFDKBK1T0QFM-1BD1AABYYPSID:576E6A...  <- 키가 값에 바로 붙어 있음
+    if (!result) {
+      var kv = readKeyValues(line);
+      if (kv.SN) {
+        result = { type: 'type2', raw: line, serial: kv.SN.toUpperCase(), model: (kv.MPN || kv.PN || '').toUpperCase() || null };
+      }
     }
 
-    // 형식 D: 접두어 없는 시리얼 바코드 (예: 21172ED24D6B) -> 스토리지
+    // 형식 D: S802로 시작하는 메모리 시리얼
+    if (!result && /^S802/i.test(line)) {
+      var mem = line.replace(/\s+/g, '').toUpperCase();
+      result = { type: 'type1', raw: line, serialWithS: mem, serialWithoutS: mem.slice(1), model: null };
+    }
+
+    // 형식 E: 접두어 없는 시리얼 바코드 (예: 21172ED24D6B) -> 스토리지
     if (!result && /^[0-9A-F]{10,14}$/i.test(line)) {
       result = { type: 'type2', raw: line, serial: line.toUpperCase(), model: null };
     }

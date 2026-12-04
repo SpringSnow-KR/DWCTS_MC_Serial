@@ -21,6 +21,15 @@ const cases = [
   ['제어문자 제거', '\x1d21172ED24D6B\x1e',
     { type: 'type2', serial: '21172ED24D6B' }],
   ['미확인', 'hello world', { type: 'unknown' }],
+  ['괄호 라벨 메모리', '(L)64GB 2RX4 PC5-4800B-RA0-1010-XT(S)802C0F23033DC184DF(P)MTC40F2046S1RC48BA1(c)IGCC',
+    { type: 'type1', serialWithS: 'S802C0F23033DC184DF', serialWithoutS: '802C0F23033DC184DF',
+      model: 'MTC40F2046S1RC48BA1', desc: '64GB 2RX4 PC5-4800B-RA0-1010-XT', warnings: [] }],
+  ['괄호 라벨 메모리 (S 붙어 옴)', '(S)S802C0F23033DC19FCD(P)MTC40F2046S1RC48BA1',
+    { type: 'type1', serialWithS: 'S802C0F23033DC19FCD', warnings: [] }],
+  ['SN/MPN/PSID 구분자 없음', 'SN:240446F1DF32MPN:MTFDKBK1T0QFM-1BD1AABYYPSID:576E6ADEA71959C442A7EDFF56BBCBEB',
+    { type: 'type2', serial: '240446F1DF32', model: 'MTFDKBK1T0QFM-1BD1AABYY', warnings: [] }],
+  ['SN/MPN/PSID 구분자 없음 2', 'SN:24084764E600MPN:MTFDKBK1T0QFM-1BD1AABYYPSID:03B191BBA6A78DA8C7AAFD218343C394',
+    { type: 'type2', serial: '24084764E600', model: 'MTFDKBK1T0QFM-1BD1AABYY', warnings: [] }],
 ];
 
 let fail = 0;
@@ -50,6 +59,10 @@ assert.strictEqual(
   dedupKey(parseSerialLine('PN:CT500;SN:2117e5a1b2c3')));
 assert.notStrictEqual(dedupKey(parseSerialLine('S802ABCDEFGHIJKLMN1')), dedupKey(parseSerialLine('S802ABCDEFGHIJKLMN2')));
 assert.strictEqual(dedupKey(parseSerialLine('hello')), null);
+// 괄호 라벨 QR과 S802 단독 바코드는 같은 메모리면 중복
+assert.strictEqual(
+  dedupKey(parseSerialLine('(L)64GB(S)802C0F23033DC184DF(P)MTC40F2046S1RC48BA1')),
+  dedupKey(parseSerialLine('S802C0F23033DC184DF')));
 console.log('PASS 중복 키');
 
 // 한자어 수사

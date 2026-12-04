@@ -209,7 +209,7 @@ tbody tr.serial-warn-row .serial-cell .value { color: var(--color-danger); font-
 
 td.num { font-weight: 700; font-size: 15px; text-align: right; color: var(--color-text); }
 .dup-badge {
-  display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 6px;
+  display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 6px; white-space: nowrap;
   border-radius: 999px; background: rgba(245,196,81,0.18); color: var(--color-warn);
 }
 tbody tr.dup-row { background: rgba(245,196,81,0.08); }
@@ -236,3 +236,6 @@ tbody tr.dup-row.flash { animation-name: dupFlash; }
   to   { box-shadow: inset 4px 0 0 transparent; }
 }
 @media (prefers-reduced-motion: reduce) { tbody tr.flash { animation: none; } }
+
+/* 모델명 아래 규격 설명 (예: 64GB 2RX4 PC5-4800B...) */
+.desc { color: var(--color-text-sub); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
