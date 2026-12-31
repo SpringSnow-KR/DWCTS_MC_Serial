@@ -5,6 +5,6 @@
   "description": "QR 시리얼 추출기 (단독 웹페이지)",
   "scripts": {
     "build": "node tools/build-gas.js",
-    "test": "node tests/serial-parser.test.js && node tests/code-gs.test.js && node tools/build-gas.js --check"
+    "test": "node tests/serial-parser.test.js && node tests/code-gs.test.js && node tests/rma-lookup.test.js && node tools/build-gas.js --check"
   }
 }

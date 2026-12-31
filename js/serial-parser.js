@@ -56,10 +56,20 @@
     return out;
   }
 
+  // 제품명(모델명)으로 브랜드 판별: MT... = 마이크론, CT.../CP.../BL... = 크루셜, 그 외 = null
+  //  (QR 형식만으로는 부족함: SN/MPN 형식 QR 중에도 크루셜 제품(CT...)이 있음)
+  function brandFromModel(model) {
+    var m = String(model || '').trim();
+    if (/^MT/i.test(m)) return 'micron';
+    if (/^(CT|CP|BL)/i.test(m)) return 'crucial';
+    return null;
+  }
+
   // 스캔 한 줄 -> { type, raw, ..., warnings: [] } / 빈 줄이면 null
   //  type1(메모리)  : serialWithS, serialWithoutS, model, desc
   //  type2(스토리지): serial, model
   //  unknown        : 인식 실패
+  //  brand: 'crucial' | 'micron' (unknown 은 없음)
   function parseSerialLine(rawLine) {
     // 제어문자(스캐너 GS/RS 등) -> 공백, 앞뒤 공백 제거, 한글 자판 글자 복원
     var line = restoreHangulKeys(String(rawLine || '').replace(/[\x00-\x1F\x7F]/g, ' ').trim());
@@ -94,7 +104,8 @@
           serialWithS: 'S' + bs,
           serialWithoutS: bs,
           model: bracketModel ? bracketModel[1].toUpperCase() : null,
-          desc: bracketDesc ? bracketDesc[1].trim() : null
+          desc: bracketDesc ? bracketDesc[1].trim() : null,
+          micronForm: true // 괄호 라벨 QR은 마이크론 형식
         };
       }
     }
@@ -105,7 +116,8 @@
     if (!result) {
       var kv = readKeyValues(line);
       if (kv.SN) {
-        result = { type: 'type2', raw: line, serial: kv.SN.toUpperCase(), model: (kv.MPN || kv.PN || '').toUpperCase() || null };
+        result = { type: 'type2', raw: line, serial: kv.SN.toUpperCase(), model: (kv.MPN || kv.PN || '').toUpperCase() || null,
+                   micronForm: !!kv.MPN }; // SN/MPN/PSID 붙은 QR은 마이크론 형식 (PN:..;SN:.. 은 크루셜)
       }
     }
 
@@ -121,6 +133,11 @@
     }
 
     if (!result) return { type: 'unknown', raw: line, warnings: [] };
+
+    // 브랜드: 모델명으로 알 수 있으면 모델명 기준 (MT = 마이크론, CT/CP/BL = 크루셜).
+    // 모델명이 없거나 모르는 이름이면 QR 형식 기준 (괄호 라벨 / SN+MPN+PSID 형식 = 마이크론, 그 외 크루셜)
+    result.brand = brandFromModel(result.model) || (result.micronForm ? 'micron' : 'crucial');
+    delete result.micronForm;
 
     // ---- 길이/문자 검증 ----
     var warnings = [];
@@ -171,6 +188,7 @@
     SERIAL_RULES: SERIAL_RULES,
     restoreHangulKeys: restoreHangulKeys,
     parseSerialLine: parseSerialLine,
+    brandFromModel: brandFromModel,
     dedupKey: dedupKey,
     toSinoKorean: toSinoKorean
   };

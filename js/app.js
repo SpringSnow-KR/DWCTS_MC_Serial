@@ -22,6 +22,10 @@
   var soundToggle = document.getElementById('soundToggle');
   var dupCountLabel = document.getElementById('dupCountLabel');
   var failCountLabel = document.getElementById('failCountLabel');
+  var crucialCountLabel = document.getElementById('crucialCountLabel');
+  var micronCountLabel = document.getElementById('micronCountLabel');
+  var kitCountLabel = document.getElementById('kitCountLabel');
+  var kitToggle = document.getElementById('kitToggle');
 
   // 스캔 결과 전체 (스캔한 순서대로). 화면은 매번 이 배열로부터 다시 그립니다.
   // entry: { id, parsed }
@@ -29,6 +33,7 @@
   var nextId = 1;
   var includeWithoutS = true;
   var scanBuffer = '';
+  var activeTab = 1; // 1: 시리얼 스캔, 2: RMA 조회 (2번 탭에서는 스캔 입력칸이 포커스를 뺏지 않음)
 
   // ------------------------------------------------------------
   // 유틸
@@ -89,8 +94,9 @@
   // ------------------------------------------------------------
   // 스캔 입력창 포커스 유지 (버튼/토글을 눌러도 바로 다음 스캔 가능)
   // ------------------------------------------------------------
-  function keepFocus() { scanInput.focus(); }
+  function keepFocus() { if (activeTab === 1) scanInput.focus(); }
   document.addEventListener('click', function (e) {
+    if (activeTab !== 1) return;
     // 시트 선택칸·시트 이름 입력칸 등을 누를 때는 포커스를 뺏지 않음
     if (e.target.closest && e.target.closest('select, input[type="text"]:not(#scanInput), .keep-own-focus')) return;
     // 버튼이 다른 입력칸으로 포커스를 옮긴 경우(예: + 새 시트 -> 이름 칸)도 그대로 둠
@@ -301,7 +307,7 @@
   //  - saved: 이 화면에서 시트에 저장까지 끝난 건 (어느 시트든 한 번 저장했으면 다시 안 보냄)
   function computeView() {
     var firstByKey = {};
-    var num = 0, dup = 0, fail = 0, unsaved = 0;
+    var num = 0, dup = 0, fail = 0, unsaved = 0, crucial = 0, micron = 0;
     var view = entries.map(function (e) {
       var key = SP.dedupKey(e.parsed);
       var v = { entry: e, key: key, num: null, dupOf: null, sheetDup: false, saved: false };
@@ -316,18 +322,32 @@
         dup++;
       } else {
         v.num = ++num;
+        if (e.parsed.brand === 'micron') micron++; else crucial++;
         v.saved = !!e.savedSheet;
         if (!v.saved) unsaved++;
         firstByKey[key] = v;
       }
       return v;
     });
-    return { rows: view, total: num, dup: dup, fail: fail, unsaved: unsaved };
+    // 2K 세트: 2K 모드로 찍은 정상 건을 찍은 순서대로 2개씩 묶음. 홀수 하나 남으면 '짝 기다림'
+    //  (지우기/되돌리기를 해도 매번 다시 묶으므로 항상 맞음)
+    var kitOpen = null, kitNo = 0, kitSets = 0;
+    view.forEach(function (v) {
+      if (!v.num || !v.entry.kit) return;
+      if (!kitOpen) { v.kitNo = ++kitNo; v.kitPos = 1; v.kitPending = true; kitOpen = v; }
+      else { v.kitNo = kitNo; v.kitPos = 2; kitOpen.kitPending = false; kitOpen = null; kitSets++; }
+    });
+    unsaved = view.filter(function (v) { return v.num && !v.saved && !v.kitPending; }).length; // 짝이 안 맞은 건은 저장 보류
+    return { rows: view, total: num, dup: dup, fail: fail, unsaved: unsaved, crucial: crucial, micron: micron, kitSets: kitSets, kitPending: !!kitOpen };
   }
 
   function render(highlightIds) {
     var view = computeView();
     countLabel.textContent = view.total;
+    updateTypeButtons(view);
+    kitCountLabel.textContent = view.kitSets;
+    crucialCountLabel.textContent = view.crucial;
+    micronCountLabel.textContent = view.micron;
     dupCountLabel.textContent = view.dup;
     failCountLabel.textContent = view.fail;
     updateSaveButton(view);
@@ -342,6 +362,27 @@
     saveState();
     return view;
   }
+
+  // 종류별 복사 버튼에 건수 표시 (0건이면 비활성)
+  var typeBtns = document.querySelectorAll('.type-copy-btn');
+  // 버튼 종류(DRAM/SSD × CT/MT, 2K는 별도)에 속하는 정상 건인지. 2K 세트는 짝이 맞은 것만
+  function inGroup(v, b) {
+    if (!v.num || v.entry.parsed.type !== b.dataset.type || v.entry.parsed.brand !== b.dataset.brand) return false;
+    var isKit = !!v.entry.kit;
+    return isKit === (b.dataset.kit === '1') && !v.kitPending;
+  }
+  function updateTypeButtons(view) {
+    // (label = 버튼 이름, 건수 빼고)
+    Array.prototype.forEach.call(typeBtns, function (b) {
+      var n = view.rows.filter(function (v) { return inGroup(v, b) && (!v.entry.kit || v.kitPos === 1); }).length; // 2K는 세트 수
+      b.querySelector('b').textContent = n;
+      b.disabled = n === 0;
+    });
+  }
+  Array.prototype.forEach.call(typeBtns, function (b) {
+    b.dataset.label = b.textContent.replace(/\s*복사.*$/, '');
+    b.addEventListener('click', function () { copyAllResults(function (v) { return inGroup(v, b); }, b); });
+  });
 
   function buildRow(v, highlightIds) {
     var parsed = v.entry.parsed;
@@ -373,6 +414,25 @@
     tag.className = 'tag ' + parsed.type;
     tag.textContent = parsed.type === 'type1' ? '메모리' : parsed.type === 'type2' ? '스토리지' : '미확인';
     tagTd.appendChild(tag);
+    if (v.kitNo) {
+      var kitTag = document.createElement('span');
+      kitTag.className = 'tag kit' + (v.kitPending ? ' pending' : '');
+      kitTag.textContent = '2K 세트' + v.kitNo + ' ' + v.kitPos + '/2';
+      tagTd.appendChild(kitTag);
+      tr.classList.add(v.kitPending ? 'kit-pending' : 'kit-row');
+      if (v.kitPending) {
+        var wait = document.createElement('span');
+        wait.className = 'kit-warn';
+        wait.textContent = '짝 기다림 - 저장 보류';
+        tagTd.appendChild(wait);
+      }
+    }
+    if (parsed.brand) {
+      var brandTag = document.createElement('span');
+      brandTag.className = 'tag brand brand-' + parsed.brand;
+      brandTag.textContent = parsed.brand === 'micron' ? '마이크론' : '크루셜';
+      tagTd.appendChild(brandTag);
+    }
     tr.appendChild(tagTd);
 
     // 시리얼
@@ -452,7 +512,9 @@
     var parsed = parseLine(rawLine);
     if (!parsed) return;
 
-    var entry = { id: nextId++, parsed: parsed };
+    // 2K 세트 모드: 크루셜 메모리(CT2K/CP2K 제품)만 묶음. 스토리지나 마이크론은 일반 건으로 처리
+    var asKit = kitToggle.checked && parsed.type === 'type1' && parsed.brand !== 'micron';
+    var entry = { id: nextId++, parsed: parsed, kit: asKit };
     entries.push(entry);
 
     // 방금 찍은 건이 중복이면 원래 건도 같이 반짝이게
@@ -476,6 +538,12 @@
     } else {
       announce('ok', me.num);
     }
+    if (asKit && me.num) {
+      var kv = computeView().rows[view.rows.length - 1];
+      showToast('2K 세트 ' + kv.kitNo + ' - ' + kv.kitPos + '/2' + (kv.kitPos === 1 ? ' (짝 기다림)' : ' 완성'));
+    } else if (kitToggle.checked && parsed.type !== 'unknown' && !asKit) {
+      showToast('2K 세트는 크루셜 메모리만 묶습니다. 일반 건으로 처리했습니다.', true);
+    }
     keepFocus();
   }
 
@@ -497,6 +565,7 @@
   }
   document.addEventListener('keydown', function (e) {
     var t = document.activeElement;
+    if (activeTab !== 1) return;
     var inOtherField = t && t !== scanInput && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && t.type !== 'checkbox';
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyZ' && lastRemoved && !inOtherField) {
       e.preventDefault();
@@ -527,10 +596,12 @@
 
   // 전체 복사: 중복·미확인 제외, 찍은 순서대로. 엑셀 한 열에 붙도록 줄 단위.
   // RMA 모드: 모델명(A열)\t시리얼(B열). 모델명을 모르면 A열은 빈칸
-  function copyAllResults() {
+  //  type/brand 를 주면 그 종류만 (DRAM_CT 등): type1=메모리(DRAM) type2=스토리지(SSD), brand=crucial(CT)/micron(MT)
+  function copyAllResults(filterFn, btn) {
     var view = computeView();
-    var valid = view.rows.filter(function (v) { return v.num; });
-    if (valid.length === 0) return;
+    var valid = view.rows.filter(function (v) { return v.num && (!filterFn || filterFn(v)); });
+    btn = btn || copyAllBtn;
+    if (valid.length === 0) { showToast('복사할 건이 없습니다.', true); return; }
     var isRma = document.body.classList.contains('rma-mode');
     var lines = valid.flatMap(function (v) {
       var r = v.entry.parsed;
@@ -541,7 +612,10 @@
       return [isRma ? ((r.model || '') + '\t' + r.serial) : r.serial];
     });
     writeClipboard(lines.join('\n')).then(
-      function () { flashButton(copyAllBtn, '복사됨! (' + valid.length + '건)'); },
+      function () {
+        if (btn === copyAllBtn) flashButton(btn, '복사됨! (' + valid.length + '건)');
+        else showToast(btn.dataset.label + ' ' + valid.length + '건 복사됨'); // 건수 표시가 든 버튼이라 글자를 바꾸지 않음
+      },
       function () { showToast('복사에 실패했습니다.', true); }
     );
   }
@@ -585,7 +659,7 @@
   function saveState() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
-        items: entries.map(function (e) { return { raw: e.parsed.raw, savedSheet: e.savedSheet || null }; }),
+        items: entries.map(function (e) { return { raw: e.parsed.raw, savedSheet: e.savedSheet || null, kit: !!e.kit }; }),
         sound: soundOn,
         sheetName: sheet.name || null
       }));
@@ -598,7 +672,7 @@
       var items = data.items || (data.raws || []).map(function (raw) { return { raw: raw }; }); // 예전 저장 형식 호환
       items.forEach(function (it) {
         var parsed = parseLine(it.raw);
-        if (parsed) entries.push({ id: nextId++, parsed: parsed, savedSheet: it.savedSheet || null });
+        if (parsed) entries.push({ id: nextId++, parsed: parsed, savedSheet: it.savedSheet || null, kit: !!it.kit });
       });
       if (data.sound === false) soundOn = false;
       if (data.sheetName) sheet.preferred = data.sheetName;
@@ -703,10 +777,12 @@
     var r = v.entry.parsed;
     return {
       type: r.type,
+      brand: r.brand || '',
       serial: r.type === 'type1' ? r.serialWithS : r.serial,
       serialWithoutS: r.type === 'type1' ? r.serialWithoutS : '',
       model: r.model || '',
       desc: r.desc || '',
+      kit: v.kitNo ? { no: v.kitNo, pos: v.kitPos } : null,
       warnings: r.warnings || [],
       raw: r.raw
     };
@@ -714,7 +790,7 @@
 
   function saveToSheet() {
     var view = computeView();
-    var targets = view.rows.filter(function (v) { return v.num && !v.saved; });
+    var targets = view.rows.filter(function (v) { return v.num && !v.saved && !v.kitPending; });
     if (!targets.length || !sheet.name || sheet.saving) return;
     var name = sheet.name;
     sheet.saving = true;
@@ -801,7 +877,12 @@
     loadSheetList();
   }
 
-  copyAllBtn.addEventListener('click', copyAllResults);
+  copyAllBtn.addEventListener('click', function () { copyAllResults(); });
+  kitToggle.addEventListener('change', function () {
+    var held = computeView().kitPending;
+    if (kitToggle.checked) showToast('2K 세트 모드: 크루셜 메모리를 연속 2번 찍으면 1세트' + (held ? ' (앞에 짝 기다리는 건이 있음)' : ''));
+    keepFocus();
+  });
   clearResultsBtn.addEventListener('click', clearResults);
   rmaToggle.addEventListener('change', function (e) { setRmaMode(e.target.checked); });
   includeWithoutSToggle.addEventListener('change', function (e) {
@@ -814,6 +895,25 @@
     saveState();
     keepFocus();
   });
+
+  // ------------------------------------------------------------
+  // 탭 전환 (① 시리얼 스캔 / ② RMA 조회). ② 탭 동작은 js/rma-app.js 에 있음
+  // ------------------------------------------------------------
+  var tabBtns = document.querySelectorAll('.tab-btn');
+  function showTab(n) {
+    activeTab = n;
+    Array.prototype.forEach.call(tabBtns, function (b) { b.classList.toggle('active', Number(b.dataset.tab) === n); });
+    document.getElementById('tab1').hidden = n !== 1;
+    document.getElementById('tab2').hidden = n !== 2;
+    if (n === 1) keepFocus();
+    document.dispatchEvent(new CustomEvent('tabchange', { detail: { tab: n } }));
+  }
+  Array.prototype.forEach.call(tabBtns, function (b) {
+    b.addEventListener('click', function () { showTab(Number(b.dataset.tab)); });
+  });
+
+  // ② 탭 코드가 가져다 쓰는 공용 도구
+  window.AppShared = { showToast: showToast, escapeHtml: escapeHtml, sheetEnabled: sheet.enabled, gs: gs };
 
   loadState();
   soundToggle.checked = soundOn;

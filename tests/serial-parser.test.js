@@ -52,6 +52,30 @@ assert.strictEqual(parseSerialLine('S802ABC').warnings.length, 1);           // 
 assert.ok(parseSerialLine('SN:2117G5A1B2C3').warnings.some(w => w.includes('A-F'))); // 허용 외 문자
 console.log('PASS 경고/빈 줄');
 
+// 브랜드 구분: 형식으로 판단 (마이크론 = 괄호 라벨 메모리 / SN+MPN+PSID 스토리지)
+const brand = l => parseSerialLine(l).brand;
+assert.strictEqual(brand('(L)64GB 2RX4(S)802C0F23033DC184DF(P)MTC40F2046S1RC48BA1(c)IGCC'), 'micron');
+assert.strictEqual(brand('SN:240446F1DF32MPN:MTFDKBK1T0QFM-1BD1AABYYPSID:576E6ADEA71959C442A7EDFF56BBCBEB'), 'micron');
+assert.strictEqual(brand('https://cru.to/?p=CT500&s=2117E5A1B2C3'), 'crucial');
+assert.strictEqual(brand('PN:CT500P3;SN:2117E5A1B2C3'), 'crucial');
+assert.strictEqual(brand('S802C0F220133D5146A'), 'crucial'); // S802C0F 로 시작해도 형식이 단독이면 크루셜
+assert.strictEqual(brand('21172ED24D6B'), 'crucial');
+// 모델명이 우선: SN/MPN 형식이어도 CT.. 제품이면 크루셜, 마이크론 형식 QR에 MT.. 제품이면 마이크론
+assert.strictEqual(brand('SN:2117E5A1B2C3MPN:CT500MX500SSD1PSID:576E'), 'crucial');
+assert.strictEqual(brand('MPN: CT1000 SN: 2117E5A1B2C3'), 'crucial');
+assert.strictEqual(brand('SN:2117E5A1B2C3MPN:XYZ123PSID:576E'), 'micron'); // 모르는 이름이면 형식 기준
+const { brandFromModel } = require('../js/serial-parser');
+assert.deepStrictEqual(['MTC40F', 'MTFDKBK1T0', 'CT500', 'CP2K16G', 'BL8G32', 'XYZ', ''].map(brandFromModel),
+  ['micron', 'micron', 'crucial', 'crucial', 'crucial', null, null]);
+assert.strictEqual(brand('hello'), undefined);
+// 크루셜 SSD도 'SN:.. MPN:CT.. PSID:..' / 'SN:.. PN:CT.. PSID: ..' 모양으로 찍힘 (PSID는 가짜 값)
+// -> QR 모양만 보면 마이크론으로 오판하므로 MPN/PN 제품명으로 구분
+assert.strictEqual(brand('SN:2416E8A7A004 MPN:CT500MX500SSD1 PSID:FAKEFAKEFAKE'), 'crucial');
+assert.strictEqual(brand('SN:2533522D66AA PN:CT500T500SSD8 PSID: FAKEFAKEFAKE'), 'crucial');
+assert.strictEqual(brand('SN:2404E892F550 MPN:CT240BX500SSD1'), 'crucial');
+assert.strictEqual(brand('SN:24084764ED78MPN:MTFDKBK1T0QFM-1BD1AABYYPSID:FAKEFAKEFAKE'), 'micron');
+console.log('PASS 브랜드 구분');
+
 // 중복 판정: 형식이 달라도 같은 시리얼이면 같은 키
 const { dedupKey, toSinoKorean } = require('../js/serial-parser');
 assert.strictEqual(
